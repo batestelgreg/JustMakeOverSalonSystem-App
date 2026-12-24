@@ -309,7 +309,10 @@ namespace JustMakeOverSalonApp.Delivery.Repositories
                 RequestDate = reader.GetDateTime(2),
                 RequiredDate = reader.GetDateTime(3),
                 Justification = reader.IsDBNull(4) ? null : reader.GetString(4),
-                ItemsSummary = reader.IsDBNull(5) ? null : reader.GetString(5)
+                ItemsSummary = reader.IsDBNull(5) ? null : reader.GetString(5),
+                PendingItemsSummary = reader.FieldCount > 6 && !reader.IsDBNull(6) ? reader.GetString(6) : null,
+                IsPartialSplit = reader.FieldCount > 7 && !reader.IsDBNull(7) && reader.GetBoolean(7),
+                NextExpectedDate = reader.FieldCount > 8 && !reader.IsDBNull(8) ? (DateTime?)reader.GetDateTime(8) : null
             };
         }
 

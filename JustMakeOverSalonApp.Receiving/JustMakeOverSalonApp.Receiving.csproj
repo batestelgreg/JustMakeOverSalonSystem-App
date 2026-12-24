@@ -4,6 +4,7 @@
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
   </PropertyGroup>
   <ItemGroup>
+    <Reference Include="System.Web.Extensions" />
     <ProjectReference Include="..\JustMakeOverSalonApp.Core\JustMakeOverSalonApp.Core.csproj" />
   </ItemGroup>
 </Project>

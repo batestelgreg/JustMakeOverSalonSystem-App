@@ -338,7 +338,8 @@ namespace JustMakeOverSalonApp.Inventory.Repositories
                 Categories = new List<CategoryRecord>(),
                 Reservations = new List<ReservationRecord>(),
                 RepFs = new List<RepFRecord>(),
-                Logs = new List<InventoryLogRecord>()
+                Logs = new List<InventoryLogRecord>(),
+                Requisitions = new List<InventoryRequisitionRecord>()
             };
 
             using (var connection = connectionFactory.CreateOpenConnection())
@@ -381,10 +382,83 @@ namespace JustMakeOverSalonApp.Inventory.Repositories
                     {
                         overview.Logs.Add(MapLog(reader));
                     }
+
+                    if (reader.NextResult())
+                    {
+                        var byID = new Dictionary<int, InventoryRequisitionRecord>();
+                        while (reader.Read())
+                        {
+                            var req = MapRequisition(reader);
+                            overview.Requisitions.Add(req);
+                            byID[req.RequisitionID] = req;
+                        }
+
+                        if (reader.NextResult())
+                        {
+                            while (reader.Read())
+                            {
+                                var detail = MapRequisitionItem(reader);
+                                if (byID.TryGetValue(detail.RequisitionID, out var parent))
+                                {
+                                    parent.Items.Add(detail);
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
             return overview;
+        }
+
+        private static InventoryRequisitionRecord MapRequisition(SqlDataReader reader)
+        {
+            return new InventoryRequisitionRecord
+            {
+                RequisitionID = reader.GetInt32(0),
+                RFCode = reader.GetString(1),
+                RequestorName = reader.GetString(2),
+                RequestorRole = reader.GetString(3),
+                ApproverName = reader.IsDBNull(4) ? "—" : reader.GetString(4),
+                RequestDate = reader.GetDateTime(5),
+                RequiredDate = reader.GetDateTime(6),
+                ApprovedDate = reader.IsDBNull(7) ? (DateTime?)null : reader.GetDateTime(7),
+                Status = reader.GetString(8),
+                FulfillmentState = reader.IsDBNull(9) ? reader.GetString(8) : reader.GetString(9),
+                Justification = reader.IsDBNull(10) ? null : reader.GetString(10),
+                RejectionReason = reader.IsDBNull(11) ? null : reader.GetString(11),
+                TotalRequested = reader.GetInt32(12),
+                TotalApproved = reader.GetInt32(13),
+                TotalReserved = reader.GetInt32(14),
+                TotalDelivered = reader.GetInt32(15),
+                TotalShortage = reader.GetInt32(16),
+                NextExpectedDeliveryDate = reader.IsDBNull(17) ? (DateTime?)null : reader.GetDateTime(17),
+                ItemsSummary = reader.IsDBNull(18) ? null : reader.GetString(18)
+            };
+        }
+
+        private static InventoryRequisitionItemRecord MapRequisitionItem(SqlDataReader reader)
+        {
+            return new InventoryRequisitionItemRecord
+            {
+                RequisitionID = reader.GetInt32(0),
+                RequisitionDetailID = reader.GetInt32(1),
+                ItemID = reader.GetInt32(2),
+                ItemCode = reader.GetString(3),
+                ItemName = reader.GetString(4),
+                UnitOfMeasure = reader.GetString(5),
+                QuantityRequested = reader.GetInt32(6),
+                QuantityApproved = reader.IsDBNull(7) ? (int?)null : reader.GetInt32(7),
+                QuantityReserved = reader.GetInt32(8),
+                QuantityDelivered = reader.GetInt32(9),
+                QuantityShortage = reader.GetInt32(10),
+                DetailStatus = reader.GetString(11),
+                RepFID = reader.IsDBNull(12) ? (int?)null : reader.GetInt32(12),
+                RepFStatus = reader.IsDBNull(13) ? null : reader.GetString(13),
+                POID = reader.IsDBNull(14) ? (int?)null : reader.GetInt32(14),
+                POStatus = reader.IsDBNull(15) ? null : reader.GetString(15),
+                ExpectedDeliveryDate = reader.IsDBNull(16) ? (DateTime?)null : reader.GetDateTime(16)
+            };
         }
 
         // Kani nga method nagkuha sa TANANG data sa Stock Card print:

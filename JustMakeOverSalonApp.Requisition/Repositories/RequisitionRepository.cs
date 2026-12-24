@@ -241,7 +241,8 @@ namespace JustMakeOverSalonApp.Requisition.Repositories
                     ", connection, transaction))
                     {
                         command.Parameters.Add("@Message", SqlDbType.NVarChar, 500)
-                            .Value = "A new requisition #" + requisitionID
+                            .Value = "A new requisition "
+                                + JustMakeOverSalonApp.Core.Contracts.DocumentCodeFormatter.FormatRequisition(requisitionID)
                                 + " has been submitted and is waiting for review.";
 
                         command.Parameters.Add("@RequisitionID", SqlDbType.Int)

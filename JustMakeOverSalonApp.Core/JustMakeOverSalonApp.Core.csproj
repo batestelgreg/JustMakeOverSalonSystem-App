@@ -54,6 +54,7 @@
     <Compile Include="Models\RoleRecord.cs" />
     <Compile Include="Models\UserAccountRecord.cs" />
     <Compile Include="Models\UserListItem.cs" />
+    <Compile Include="Contracts\DocumentCodeFormatter.cs" />
     <Compile Include="Contracts\PermissionCodes.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="Repositories\AuditRepository.cs" />

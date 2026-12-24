@@ -8,6 +8,7 @@ import { hasPermission } from '../../assets/js/core/state.js';
 import { publish, AppEvents } from '../../assets/js/core/events.js';
 import { showToast } from '../../assets/js/components/toast.js';
 import { highlightTargetRow } from '../../assets/js/core/notification-nav.js';
+import { formatRF, padDocNumber } from '../../assets/js/components/formatters.js';
 import {
     openSignatureDialog,
     findStageSignature,
@@ -20,14 +21,17 @@ import {
 } from '../../assets/js/components/print-document.js';
 
 // Kani nga helper kay para sa document numbers (REP-0001, etc.).
-const pad = (value) => String(value || 0).padStart(4, '0');
+const pad = (value) => padDocNumber(value, 4) || '0000';
 
 let itemsData = [];
 let categoriesData = [];
 let uoMsData = [];
 let reservationsData = [];
 let repFsData = [];
+let requisitionsData = [];
 let searchHandler = null;
+let reqSearchHandler = null;
+let reqStatusHandler = null;
 let refreshHandler = null;
 let modalTargetItem = null;
 
@@ -42,6 +46,11 @@ export async function init(root, params = {}) {
 
     searchHandler = () => renderItemsTable(root);
     root.querySelector('#itemSearch')?.addEventListener('input', searchHandler);
+
+    reqSearchHandler = () => renderRequisitionsTable(root);
+    reqStatusHandler = () => renderRequisitionsTable(root);
+    root.querySelector('#reqSearch')?.addEventListener('input', reqSearchHandler);
+    root.querySelector('#reqStatusFilter')?.addEventListener('change', reqStatusHandler);
 
     refreshHandler = () => reloadAll(root);
     root.querySelector('#btnRefreshInventory')?.addEventListener('click', refreshHandler);
@@ -85,7 +94,7 @@ async function loadUoMs() {
 
 /**
  * Kani nga reload kay nagkuha sa TANANG page data sa usa ra ka bridge call
- * (items + categories + reservations + RepFs + logs) aron paspas ang load.
+ * (items + categories + reservations + RepFs + logs + requisitions) aron paspas ang load.
  */
 async function reloadAll(root) {
     try {
@@ -96,8 +105,10 @@ async function reloadAll(root) {
         reservationsData = overview.reservations || [];
         repFsData = overview.repFs || [];
         logsData = overview.logs || [];
+        requisitionsData = overview.requisitions || [];
 
         renderItemsTable(root);
+        renderRequisitionsTable(root);
         renderReservationsTable(root);
         renderRepFsTable(root);
         renderLogsTable(root);
@@ -259,6 +270,144 @@ function buildAction(label, onClick, variant) {
     return button;
 }
 
+function renderRequisitionsTable(root) {
+    const body = root.querySelector('#inventoryRequisitionsTableBody');
+    const summaryBadge = root.querySelector('#reqVisibilitySummary');
+    if (!body) {
+        return;
+    }
+
+    const searchTerm = (root.querySelector('#reqSearch')?.value || '').trim().toLowerCase();
+    const statusFilter = root.querySelector('#reqStatusFilter')?.value || 'all';
+
+    const filtered = requisitionsData.filter((req) => {
+        if (statusFilter === 'active') {
+            if (req.Status !== 'Approved') return false;
+        } else if (statusFilter === 'closed') {
+            if (!['Rejected', 'Cancelled'].includes(req.Status)) return false;
+        } else if (statusFilter !== 'all') {
+            if (req.Status !== statusFilter) return false;
+        }
+
+        if (!searchTerm) return true;
+
+        const rfCode = (req.RFCode || formatRF(req.RequisitionID)).toLowerCase();
+        const itemText = (req.Items || []).map((it) => `${it.ItemName} ${it.ItemCode}`).join(' ').toLowerCase();
+        return rfCode.includes(searchTerm)
+            || (req.RequestorName || '').toLowerCase().includes(searchTerm)
+            || (req.FulfillmentState || '').toLowerCase().includes(searchTerm)
+            || itemText.includes(searchTerm);
+    });
+
+    if (summaryBadge) {
+        const readyCount = requisitionsData.filter((r) => r.Status === 'Approved' && Number(r.TotalReserved || 0) > 0).length;
+        const waitCount = requisitionsData.filter((r) => r.Status === 'Approved' && Number(r.TotalShortage || 0) > 0).length;
+        summaryBadge.textContent = `${requisitionsData.length} total \u00b7 ${readyCount} ready \u00b7 ${waitCount} awaiting stock`;
+    }
+
+    if (filtered.length === 0) {
+        body.innerHTML = '<tr><td colspan="6" class="data-table__empty">No matching requisitions found.</td></tr>';
+        return;
+    }
+
+    body.innerHTML = '';
+    filtered.forEach((req) => {
+        const row = document.createElement('tr');
+        row.dataset.requisitionId = req.RequisitionID;
+
+        const codeCell = document.createElement('td');
+        const codeStrong = document.createElement('strong');
+        codeStrong.textContent = req.RFCode || formatRF(req.RequisitionID);
+        codeCell.appendChild(codeStrong);
+        if (req.Justification) {
+            const justSub = document.createElement('span');
+            justSub.className = 'inventory-req-sub';
+            justSub.textContent = req.Justification;
+            codeCell.appendChild(justSub);
+        }
+        row.appendChild(codeCell);
+
+        const reqCell = document.createElement('td');
+        reqCell.textContent = req.RequestorName || '\u2014';
+        const dateSub = document.createElement('span');
+        dateSub.className = 'inventory-req-sub';
+        dateSub.textContent = 'Req: ' + formatDate(req.RequestDate) + ' \u00b7 Need: ' + formatDate(req.RequiredDate);
+        reqCell.appendChild(dateSub);
+        row.appendChild(reqCell);
+
+        const itemsCell = document.createElement('td');
+        itemsCell.className = 'inventory-req-items';
+        const items = req.Items || [];
+        if (items.length === 0) {
+            itemsCell.textContent = req.ItemsSummary || '\u2014';
+        } else {
+            items.forEach((item) => {
+                const box = document.createElement('div');
+                box.className = 'inventory-req-item';
+
+                const lineTitle = document.createElement('div');
+                lineTitle.textContent = `${item.ItemName} (${item.ItemCode}) \u2014 Req: ${item.QuantityRequested}`;
+                box.appendChild(lineTitle);
+
+                const parts = [];
+                if (req.Status !== 'Pending') {
+                    if (Number(item.QuantityReserved || 0) > 0) parts.push('Ready: ' + item.QuantityReserved);
+                    if (Number(item.QuantityDelivered || 0) > 0) parts.push('Delivered: ' + item.QuantityDelivered);
+                    if (Number(item.QuantityShortage || 0) > 0) {
+                        let shortTxt = 'Shortage: ' + item.QuantityShortage;
+                        if (item.RepFID) shortTxt += ' (RepF-' + pad(item.RepFID) + ')';
+                        if (item.POID) shortTxt += ' \u00b7 PO-' + pad(item.POID) + ' [' + (item.POStatus || '') + ']';
+                        if (item.ExpectedDeliveryDate) shortTxt += ' \u00b7 ETA ' + formatDate(item.ExpectedDeliveryDate);
+                        parts.push(shortTxt);
+                    }
+                } else {
+                    parts.push('Awaiting approval');
+                }
+                if (parts.length > 0) {
+                    const meta = document.createElement('div');
+                    meta.className = 'inventory-req-item__meta';
+                    meta.textContent = parts.join(' \u00b7 ');
+                    box.appendChild(meta);
+                }
+                itemsCell.appendChild(box);
+            });
+        }
+        row.appendChild(itemsCell);
+
+        const progCell = document.createElement('td');
+        progCell.textContent = req.FulfillmentState || req.Status;
+        if (req.Status === 'Approved') {
+            const progSub = document.createElement('span');
+            progSub.className = 'inventory-req-sub';
+            progSub.textContent = `Ready: ${req.TotalReserved} \u00b7 Delivered: ${req.TotalDelivered} \u00b7 Short: ${req.TotalShortage}`;
+            progCell.appendChild(progSub);
+        }
+        row.appendChild(progCell);
+
+        const etaCell = document.createElement('td');
+        etaCell.textContent = req.NextExpectedDeliveryDate
+            ? formatDate(req.NextExpectedDeliveryDate)
+            : (Number(req.TotalShortage || 0) > 0 ? 'Pending PO' : '\u2014');
+        row.appendChild(etaCell);
+
+        const statusCell = document.createElement('td');
+        const badge = document.createElement('span');
+        const badgeMod = req.Status === 'Fulfilled'
+            ? 'status-badge--success'
+            : (req.Status === 'Rejected' || req.Status === 'Cancelled')
+                ? 'status-badge--danger'
+                : req.Status === 'Approved'
+                    ? (Number(req.TotalShortage || 0) > 0 ? 'status-badge--warning' : 'status-badge--success')
+                    : 'status-badge--warning';
+        badge.className = 'status-badge ' + badgeMod;
+        badge.textContent = req.Status;
+        statusCell.appendChild(badge);
+        row.appendChild(statusCell);
+
+        body.appendChild(row);
+    });
+}
+
 /**
  * Kani nga render kay para sa reservations table.
  */
@@ -276,7 +425,7 @@ function renderReservationsTable(root) {
     body.innerHTML = '';
     reservationsData.forEach((r) => {
         const row = document.createElement('tr');
-        [r.ReservationID, r.ItemName + ' (' + r.ItemCode + ')', '#' + r.RequisitionID,
+        [r.ReservationID, r.ItemName + ' (' + r.ItemCode + ')', formatRF(r.RequisitionID),
          String(r.QuantityReserved), r.RequestorName || '—', formatDate(r.ReservationDate), r.Status]
             .forEach((value) => {
                 const cell = document.createElement('td');
@@ -311,7 +460,7 @@ function renderRepFsTable(root) {
             // nag-generate sa shortage (RF-####), o dash kung reorder
             // point / manual nga RepF.
             f.OriginRequisitionID
-                ? 'RF-' + String(f.OriginRequisitionID).padStart(4, '0')
+                ? formatRF(f.OriginRequisitionID)
                 : '\u2014',
             f.ItemName + ' (' + f.ItemCode + ')',
             String(f.QuantityNeeded),
@@ -559,7 +708,7 @@ function buildReplenishmentRequest(request) {
             {
                 label: 'Origin requisition',
                 value: request.OriginRequisitionID
-                    ? 'RF-' + pad(request.OriginRequisitionID)
+                    ? formatRF(request.OriginRequisitionID)
                     : 'Reorder point'
             },
             {
@@ -1072,6 +1221,8 @@ function wireIssueForm(root) {
  */
 export function destroy() {
     searchHandler = null;
+    reqSearchHandler = null;
+    reqStatusHandler = null;
     refreshHandler = null;
     modalTargetItem = null;
 }

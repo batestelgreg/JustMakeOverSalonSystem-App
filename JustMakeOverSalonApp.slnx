@@ -44,6 +44,7 @@
     <File Path="Database/Migrations/V040_EmailSettings.sql" />
     <File Path="Database/Migrations/V041_PermissionAuditFixes.sql" />
     <File Path="Database/Migrations/V042_NotificationFlowAndRedirectFixes.sql" />
+    <File Path="Database/Migrations/V043_InventoryRequisitionsReceivingDrAndSplitDelivery.sql" />
   </Folder>
   <Project Path="JustMakeOverSalonApp.Core/JustMakeOverSalonApp.Core.csproj" Id="8b2c0d5e-4a31-4f7b-9e6c-1d2a5f84b7a9" />
   <Project Path="JustMakeOverSalonApp.Delivery/JustMakeOverSalonApp.Delivery.csproj" Id="a1000000-0000-4000-9000-000000000004" />

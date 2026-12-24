@@ -1,5 +1,5 @@
-﻿<!-- Purchasing owns procurement and supplier delivery checks.
-     Receiving owns RM processing and inventory updates. -->
+﻿<!-- Purchasing owns procurement (RepFs, PRs, quotations, POs, budgets, and follow-ups).
+     Receiving owns supplier delivery checks, return slips, and stock intake. -->
 <section class="purchasing-page">
     <header class="page-header">
         <div>
@@ -140,88 +140,6 @@
         </p>
 
         <div id="orderTable"></div>
-    </section>
-
-    <section class="purchasing-panel card">
-        <h3>Supplier delivery check</h3>
-
-        <p>
-            Accepted items are handed to Receiving for RM processing.
-            Receive accepted items first. When replacements arrive,
-            use the same PO to record another delivery check for
-            the outstanding quantity.
-        </p>
-
-        <p id="receiptOutstanding"
-           role="status"
-           aria-live="polite"></p>
-
-        <form id="receiptForm"
-              class="purchasing-form">
-            <label>
-                Purchase Order
-
-                <select id="receiptPO"
-                        required></select>
-            </label>
-
-            <label>
-                Delivery reference
-
-                <input id="deliveryReference"
-                       type="text"
-                       value="Generated when saved"
-                       readonly
-                       tabindex="-1"
-                       autocomplete="off"
-                       aria-label="Automatically generated delivery reference">
-            </label>
-
-            <label>
-                Delivered quantity
-
-                <input name="delivered"
-                       type="number"
-                       min="1"
-                       step="1"
-                       required>
-            </label>
-
-            <label>
-                Accepted quantity
-
-                <input name="accepted"
-                       type="number"
-                       min="0"
-                       step="1"
-                       required>
-            </label>
-
-            <label>
-                Rejected quantity
-
-                <input name="rejected"
-                       type="number"
-                       min="0"
-                       step="1"
-                       value="0"
-                       required>
-            </label>
-
-            <label class="purchasing-wide">
-                Discrepancy or inspection notes
-
-                <textarea name="notes"
-                          maxlength="1000"
-                          rows="3"></textarea>
-            </label>
-
-            <button type="submit" class="btn btn--primary" data-manage>
-                Record delivery check
-            </button>
-        </form>
-
-        <div id="receiptTable"></div>
     </section>
 
     <section class="purchasing-panel card">

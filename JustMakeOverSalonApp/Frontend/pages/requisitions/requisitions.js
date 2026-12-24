@@ -13,9 +13,10 @@ import {
     printDocument,
     formatPrintDate
 } from '../../assets/js/components/print-document.js';
+import { formatRF, padDocNumber } from '../../assets/js/components/formatters.js';
 
 // Kani nga helper kay para sa document numbers (RF-0001, etc.).
-const pad = (value) => String(value || 0).padStart(4, '0');
+const pad = (value) => padDocNumber(value, 4) || '0000';
 
 // Stores the active items received from the C# backend.
 let itemsData = [];
@@ -329,7 +330,7 @@ async function submitRequisition(root) {
         // Show a success message with the new Requisition ID.
         showToast(
             'success',
-            'Requisition #' + result.requisitionID + ' submitted successfully.'
+            formatRF(result.requisitionID) + ' submitted successfully.'
         );
 
         // Reload the history para makita dayon ang newly submitted requisition.
@@ -634,7 +635,7 @@ function renderPendingRequisitions(root) {
 
         return `
             <tr data-requisition-id="${Number(requisition.RequisitionID)}">
-                <td>#${Number(requisition.RequisitionID)}</td>
+                <td>${escapeHtml(formatRF(requisition.RequisitionID))}</td>
                 <td>${escapeHtml(requisition.RequestorName || 'Unknown')}</td>
                 <td>${escapeHtml(requestDate)}</td>
                 <td>${escapeHtml(requiredDate)}</td>
@@ -695,7 +696,7 @@ function approveRequisition(root, requisitionID) {
 
     // Display the selected requisition ID.
     root.querySelector('#approvalRequisitionNumber').textContent =
-        '#' + requisitionID;
+        formatRF(requisitionID);
 
     // Reset the signature pad, checkbox, ug error sa kada bag-ong approval.
     approvalSignaturePad?.clear();
@@ -774,7 +775,7 @@ async function confirmRequisitionApproval(root) {
         // Show a success message.
         showToast(
             'success',
-            'Requisition #' + approvedID + ' approved successfully.'
+            formatRF(approvedID) + ' approved successfully.'
         );
 
         // Refresh the pending list and requisition history.
@@ -863,7 +864,7 @@ async function confirmRequisitionRejection(root) {
         // Show a success message.
         showToast(
             'success',
-            'Requisition #' + rejectedID + ' rejected successfully.'
+            formatRF(rejectedID) + ' rejected successfully.'
         );
 
         // Refresh the pending list and requisition history.
@@ -1081,7 +1082,7 @@ function renderRequisitionHistory(root) {
         // Return the HTML row containing the requisition information.
         return `
             <tr data-requisition-id="${requisitionId}">
-                <td>#${requisitionId}</td>
+                <td>${escapeHtml(formatRF(requisitionId))}</td>
                 <td>${escapeHtml(requestDate)}</td>
                 <td>${escapeHtml(requiredDate)}</td>
                 <td>${escapeHtml(requisition.Justification || '-')}</td>
@@ -1255,7 +1256,7 @@ async function confirmRequisitionRevision(root) {
         });
 
         closeReviseModal(root);
-        showToast('success', 'Requisition #' + requisitionID + ' was revised and resubmitted for approval.');
+        showToast('success', formatRF(requisitionID) + ' was revised and resubmitted for approval.');
         await loadRequisitionHistory(root);
 
     } catch (error) {
@@ -1280,7 +1281,7 @@ function openReasonModal(root, requisitionID) {
     }
 
     root.querySelector('#reasonModalInfo').textContent =
-        'Requisition #' + requisition.RequisitionID + ' \u00b7 ' + requisition.Status;
+        formatRF(requisition.RequisitionID) + ' \u00b7 ' + requisition.Status;
     root.querySelector('#reasonModalText').textContent =
         requisition.RejectionReason || '';
     root.querySelector('#reasonModal').hidden = false;
@@ -1738,7 +1739,7 @@ async function confirmRequisitionCancellation(root) {
         // Show a success message.
         showToast(
             'success',
-            'Requisition #' + cancelledID + ' cancelled successfully.'
+            formatRF(cancelledID) + ' cancelled successfully.'
         );
 
         // Reload the history to display the updated status.

@@ -56,7 +56,8 @@ namespace JustMakeOverSalonApp.Inventory.Operations
                 categories = overview.Categories,
                 reservations = overview.Reservations,
                 repFs = overview.RepFs,
-                logs = overview.Logs
+                logs = overview.Logs,
+                requisitions = overview.Requisitions
             }, null);
         }
 

@@ -7,6 +7,7 @@
 import { invoke } from '../../assets/js/core/bridge.js';
 import { getUser, hasPermission } from '../../assets/js/core/state.js';
 import { showToast } from '../../assets/js/components/toast.js';
+import { formatRF } from '../../assets/js/components/formatters.js';
 import {
     printDocument,
     formatPrintDate,
@@ -1770,13 +1771,19 @@ function formatActivityDescription(raw) {
     // 7. Requisition approved/rejected/cancelled
     const reqActionMatch = str.match(/^(Approved|Rejected)\s+requisition\s+#(\d+)\.?$/i);
     if (reqActionMatch) {
-        return `${reqActionMatch[1]} Requisition #${reqActionMatch[2]}.`;
+        return `${reqActionMatch[1]} ${formatRF(reqActionMatch[2])}.`;
+    }
+
+    const reqRFMatch = str.match(/^(Approved|Rejected)\s+(RF-\d+)\.?$/i);
+    if (reqRFMatch) {
+        return `${reqRFMatch[1]} ${reqRFMatch[2].toUpperCase()}.`;
     }
 
     const reqCancelMatch = str.match(/^Requisition ID:\s*(\d+)\.\s*(.*)$/i);
     if (reqCancelMatch) {
         const note = reqCancelMatch[2].trim();
-        return note ? `Cancelled Requisition #${reqCancelMatch[1]} (${note.replace(/\.$/, '')}).` : `Cancelled Requisition #${reqCancelMatch[1]}.`;
+        const code = formatRF(reqCancelMatch[1]);
+        return note ? `Cancelled ${code} (${note.replace(/\.$/, '')}).` : `Cancelled ${code}.`;
     }
 
     // 8. Supplier / Role / User ID cleanups

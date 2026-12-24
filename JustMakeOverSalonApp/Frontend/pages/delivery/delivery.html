@@ -11,10 +11,11 @@
     </div>
 
     <!-- Kani nga card kay para sa allocated requisitions nga ready na
-         para sa AR generation (Admin & Inventory Staff only). -->
+         para sa AR generation (Admin & Inventory Staff only), apil na
+         ang split deliveries kung naay shortage items sa Purchasing. -->
     <div class="card" id="allocatedRequisitionsCard">
         <h3 class="delivery-panel-title">Allocated Requisitions</h3>
-        <p class="delivery-panel-subtitle">Fully allocated requisitions ready for an acknowledgement receipt.</p>
+        <p class="delivery-panel-subtitle">Requisitions with allocated stock ready for an acknowledgement receipt, including split deliveries while shortage items remain in Purchasing.</p>
         <div class="data-table">
             <table id="allocatedTable">
                 <thead>
@@ -23,7 +24,7 @@
                         <th>Requestor</th>
                         <th>Request date</th>
                         <th>Required date</th>
-                        <th>Items</th>
+                        <th>Items Ready &amp; Pending Balance</th>
                         <th>Actions</th>
                     </tr>
                 </thead>

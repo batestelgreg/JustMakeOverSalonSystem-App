@@ -12,6 +12,7 @@ import { showToast } from '../../assets/js/components/toast.js';
 import { highlightTargetRow } from '../../assets/js/core/notification-nav.js';
 import { createSignaturePad } from '../../assets/js/components/signature-pad.js';
 import {
+    openSignatureDialog,
     findStageSignature,
     toPrintSignatureBlock
 } from '../../assets/js/components/signature-modal.js';
@@ -19,14 +20,24 @@ import {
     printDocument,
     formatPrintDate
 } from '../../assets/js/components/print-document.js';
+import {
+    formatRF,
+    formatPO,
+    formatDR,
+    formatRepF,
+    padDocNumber
+} from '../../assets/js/components/formatters.js';
 
 // Kani nga helper kay para sa document numbers (RR-0001, etc.).
-const pad = (value) => String(value || 0).padStart(4, '0');
+const pad = (value) => padDocNumber(value, 4) || '0000';
 
 let historyData = [];
 let itemsData = [];
 let checkedDRsData = [];
+let dispatchedPOsData = [];
+let deliveryChecksData = [];
 let refreshHandler = null;
+let drBusy = false;
 let modalRepF = null;
 let selectedDRID = null;
 let receiveSignaturePad = null;
@@ -49,6 +60,7 @@ export async function init(root, params = {}) {
         openReceiveModal(root, null);
     });
 
+    wireDeliveryCheckForm(root);
     wireModalClosers(root);
     wireReceiveForm(root);
     wireCheckedDRForm(root);
@@ -77,6 +89,7 @@ export async function init(root, params = {}) {
             root,
             [
                 '#checkedDRTableBody [data-drid="' + highlightID + '"]',
+                '#drHistoryTableBody [data-drid="' + highlightID + '"]',
                 '#historyTableBody [data-reference="DR-' + pad(highlightID) + '"]'
             ],
             params?.notification
@@ -86,7 +99,7 @@ export async function init(root, params = {}) {
 
 /**
  * Kani nga reload kay nagkuha sa TANANG page data sa usa ra ka bridge call
- * (checked DRs + history + items).
+ * (checked DRs + supplier delivery checks + history + items).
  */
 async function reloadAll(root) {
     try {
@@ -95,7 +108,11 @@ async function reloadAll(root) {
         historyData = overview.history || [];
         itemsData = overview.items || [];
         checkedDRsData = overview.checkedDRs || [];
+        dispatchedPOsData = overview.dispatchedPOs || [];
+        deliveryChecksData = overview.deliveryChecks || [];
 
+        renderDispatchedPOOptions(root);
+        renderDeliveryChecksTable(root);
         renderCheckedDRTable(root);
         renderHistoryTable(root);
     } catch (error) {
@@ -112,12 +129,560 @@ async function reloadAll(root) {
  * Kani nga gating kay para sa buttons nga may data-requires attribute.
  */
 function applyPermissionGating(root) {
-    root.querySelectorAll('[data-requires]').forEach((button) => {
-        if (!hasPermission(button.dataset.requires)) {
-            button.disabled = true;
-            button.title = 'You do not have permission for this action.';
+    root.querySelectorAll('[data-requires]').forEach((control) => {
+        if (!hasPermission(control.dataset.requires)) {
+            control.disabled = true;
+            control.title = 'You do not have permission for this action.';
         }
     });
+
+    const drForm = root.querySelector('#drCheckForm');
+    if (drForm && !hasPermission('receiving.manage')) {
+        drForm.querySelectorAll('input, select, textarea, button').forEach((el) => {
+            el.disabled = true;
+        });
+    }
+}
+
+function setDrStatusMessage(root, text) {
+    const banner = root.querySelector('#receivingDrMessage');
+    if (banner) {
+        banner.textContent = text || '';
+    }
+}
+
+function renderDispatchedPOOptions(root) {
+    const select = root.querySelector('#drCheckPO');
+    if (!select) {
+        return;
+    }
+
+    const previous = select.value;
+    select.innerHTML = '';
+
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = dispatchedPOsData.length
+        ? 'Select dispatched PO'
+        : 'No dispatched POs awaiting supplier delivery';
+    select.appendChild(placeholder);
+
+    dispatchedPOsData.forEach((po) => {
+        const option = document.createElement('option');
+        option.value = String(po.POID);
+        option.textContent =
+            `${formatPO(po.POID)} \u2014 ${po.ItemName} (${po.SupplierName}) \u00b7 Outstanding: ${po.OutstandingQuantity}`;
+        select.appendChild(option);
+    });
+
+    if (previous && dispatchedPOsData.some((p) => String(p.POID) === previous)) {
+        select.value = previous;
+    }
+
+    updateDeliveryCheckHint(root);
+}
+
+function updateDeliveryCheckHint(root) {
+    const hint = root.querySelector('#drCheckOutstanding');
+    const select = root.querySelector('#drCheckPO');
+    if (!hint || !select) {
+        return;
+    }
+
+    const poID = Number(select.value);
+    const po = dispatchedPOsData.find((p) => p.POID === poID);
+
+    hint.textContent = po
+        ? `${formatPO(po.POID)} (${po.SupplierName}): ordered ${po.QuantityOrdered}; accepted ${po.AcceptedQuantity}; stocked ${po.StockedQuantity}; outstanding ${po.OutstandingQuantity}${po.ExpectedDate ? '; expected ' + formatDate(po.ExpectedDate) : ''}${po.OriginRequisitionID ? ' \u00b7 ' + (po.OriginRFCode || formatRF(po.OriginRequisitionID)) : ''}. Accepted items are added to inventory immediately.`
+        : 'Select a dispatched Purchase Order to see its outstanding balance and expected delivery date. Replacements use the same PO.';
+}
+
+function renderDeliveryChecksTable(root) {
+    const body = root.querySelector('#drHistoryTableBody');
+    if (!body) {
+        return;
+    }
+
+    if (deliveryChecksData.length === 0) {
+        body.innerHTML = '<tr><td colspan="11" class="data-table__empty">No supplier delivery checks recorded yet.</td></tr>';
+        return;
+    }
+
+    const canManage = hasPermission('receiving.manage');
+    body.innerHTML = '';
+
+    deliveryChecksData.forEach((record) => {
+        const row = document.createElement('tr');
+        row.dataset.drid = String(record.DRID);
+
+        const openPO = dispatchedPOsData.find((p) => p.POID === record.POID);
+        const handoffText = record.InventoryUpdated
+            ? 'Stock updated'
+            : record.RMID
+                ? 'RM #' + record.RMID + ' pending'
+                : Number(record.QuantityAccepted || 0) > 0
+                    ? 'Pending stock entry'
+                    : 'No accepted stock';
+
+        const balanceText = Number(record.QuantityRejected || 0) > 0
+            ? (openPO
+                ? `Awaiting ${openPO.OutstandingQuantity} unit(s) on ${formatPO(record.POID)}`
+                : 'No further supplier balance outstanding')
+            : '\u2014';
+
+        const cells = [
+            formatDR(record.DRID),
+            record.SupplierDRNumber || '\u2014',
+            formatPO(record.POID),
+            record.ItemName ? `${record.ItemName}${record.ItemCode ? ' (' + record.ItemCode + ')' : ''}` : '\u2014',
+            String(record.QuantityDelivered ?? 0),
+            String(record.QuantityAccepted ?? 0),
+            String(record.QuantityRejected ?? 0),
+            (record.Status || '') + (record.Notes ? ': ' + record.Notes : ''),
+            handoffText,
+            balanceText
+        ];
+
+        cells.forEach((value) => {
+            const cell = document.createElement('td');
+            cell.textContent = value;
+            row.appendChild(cell);
+        });
+
+        const actionsCell = document.createElement('td');
+        const actionsWrap = document.createElement('div');
+        actionsWrap.className = 'receiving-dr-actions';
+
+        if (Number(record.QuantityRejected || 0) > 0) {
+            const printBtn = document.createElement('button');
+            printBtn.type = 'button';
+            printBtn.className = 'btn btn--secondary btn--sm';
+            printBtn.textContent = 'Print return slip';
+            printBtn.addEventListener('click', () => printReturnSlip(root, record.DRID));
+            actionsWrap.appendChild(printBtn);
+
+            if (canManage && openPO) {
+                const emailBtn = document.createElement('button');
+                emailBtn.type = 'button';
+                emailBtn.className = 'btn btn--ghost btn--sm';
+                emailBtn.textContent = 'Replacement email';
+                emailBtn.addEventListener('click', () => promptAndSendReplacementEmail(root, record, openPO));
+                actionsWrap.appendChild(emailBtn);
+
+                if (record.SupplierDRNumber && !record.ReplacementRequestedAt) {
+                    const reqBtn = document.createElement('button');
+                    reqBtn.type = 'button';
+                    reqBtn.className = 'btn btn--ghost btn--sm';
+                    reqBtn.textContent = 'Mark replacement requested';
+                    reqBtn.addEventListener('click', () => markReplacementSent(root, record.DRID));
+                    actionsWrap.appendChild(reqBtn);
+                }
+
+                const prepBtn = document.createElement('button');
+                prepBtn.type = 'button';
+                prepBtn.className = 'btn btn--primary btn--sm';
+                prepBtn.textContent = 'Record replacement';
+                prepBtn.addEventListener('click', () => prepareReplacementForm(root, record, openPO));
+                actionsWrap.appendChild(prepBtn);
+            }
+        }
+
+        if (actionsWrap.children.length === 0) {
+            actionsCell.textContent = '\u2014';
+        } else {
+            actionsCell.appendChild(actionsWrap);
+        }
+
+        row.appendChild(actionsCell);
+        body.appendChild(row);
+    });
+}
+
+function wireDeliveryCheckForm(root) {
+    const form = root.querySelector('#drCheckForm');
+    const select = root.querySelector('#drCheckPO');
+    if (!form || !select) {
+        return;
+    }
+
+    select.addEventListener('change', () => updateDeliveryCheckHint(root));
+
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        if (drBusy || !hasPermission('receiving.manage')) {
+            return;
+        }
+
+        const poID = Number(select.value);
+        const delivered = Number(form.elements.delivered.value);
+        const accepted = Number(form.elements.accepted.value);
+        const rejected = Number(form.elements.rejected.value);
+        const notes = String(form.elements.notes.value || '').trim();
+
+        const po = dispatchedPOsData.find((p) => p.POID === poID);
+        if (!po) {
+            showToast('error', 'Select a dispatched Purchase Order first.');
+            return;
+        }
+
+        if (![delivered, accepted, rejected].every(Number.isInteger)
+            || delivered <= 0
+            || accepted < 0
+            || rejected < 0
+            || delivered !== accepted + rejected) {
+            showToast('error', 'Delivered quantity must be positive and equal accepted plus rejected.');
+            return;
+        }
+
+        if (accepted > po.OutstandingQuantity) {
+            showToast('error', 'Accepted quantity cannot exceed the PO outstanding quantity.');
+            return;
+        }
+
+        if (rejected > 0 && !notes) {
+            showToast('error', 'Describe the rejected items before recording the delivery.');
+            form.elements.notes.focus();
+            return;
+        }
+
+        const sig = await openSignatureDialog({
+            title: 'Sign Supplier Delivery Check',
+            message: `Sign as checker to record supplier delivery for ${formatPO(po.POID)} (${po.ItemName}: ${delivered} delivered, ${accepted} accepted, ${rejected} rejected).`,
+            stageLabel: 'Checked by signature',
+            confirmLabel: 'I confirm this signature and the inspected delivery quantities.',
+            submitText: 'Confirm & Record Check'
+        });
+
+        if (!sig) {
+            return;
+        }
+
+        drBusy = true;
+        setDrStatusMessage(root, `Recording supplier delivery check for ${formatPO(po.POID)}...`);
+
+        try {
+            const result = await invoke('ReceivingRecordDR', {
+                poID: String(po.POID),
+                delivered: String(delivered),
+                accepted: String(accepted),
+                rejected: String(rejected),
+                notes,
+                signature: sig.signature,
+                confirmed: 'true'
+            });
+
+            form.reset();
+            if (form.elements.rejected) form.elements.rejected.value = '0';
+            const refInput = root.querySelector('#drDeliveryReference');
+            if (refInput) refInput.value = 'Generated when saved';
+
+            const refMsg = result?.DeliveryReference ? ` (${result.DeliveryReference})` : '';
+            const msg = (result?.Message || 'Supplier delivery check recorded.') + refMsg;
+            setDrStatusMessage(root, msg);
+            showToast('success', msg);
+            await reloadAll(root);
+        } catch (error) {
+            setDrStatusMessage(root, error.message);
+            showToast('error', error.message);
+        } finally {
+            drBusy = false;
+        }
+    });
+}
+
+function prepareReplacementForm(root, record, po) {
+    const form = root.querySelector('#drCheckForm');
+    const select = root.querySelector('#drCheckPO');
+    if (!form || !select || !po) {
+        return;
+    }
+
+    select.value = String(po.POID);
+    const refInput = root.querySelector('#drDeliveryReference');
+    if (refInput) refInput.value = 'Generated when saved';
+
+    const qty = Math.min(Number(record.QuantityRejected || 0), Number(po.OutstandingQuantity || 0)) || po.OutstandingQuantity;
+    form.elements.delivered.value = String(qty);
+    form.elements.accepted.value = String(qty);
+    form.elements.rejected.value = '0';
+    form.elements.notes.value = `Replacement for ${record.SupplierDRNumber || formatDR(record.DRID)}.`;
+
+    updateDeliveryCheckHint(root);
+    form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    form.elements.delivered.focus({ preventScroll: true });
+}
+
+async function markReplacementSent(root, drID) {
+    if (drBusy) return;
+    drBusy = true;
+    try {
+        const res = await invoke('ReceivingReplacementSent', { drID: String(drID) });
+        const msg = res?.Message || 'Supplier replacement request recorded.';
+        setDrStatusMessage(root, msg);
+        showToast('success', msg);
+        await reloadAll(root);
+    } catch (error) {
+        showToast('error', error.message);
+    } finally {
+        drBusy = false;
+    }
+}
+
+async function printReturnSlip(root, drID) {
+    try {
+        const result = await invoke('ReceivingReturnSlipPrint', { drID: String(drID) });
+        const slip = result?.slip;
+        if (!slip || !slip.header) {
+            throw new Error('The delivery receipt could not be found.');
+        }
+
+        await printDocument(buildReturnSlipDocument(
+            slip.header,
+            slip.items || [],
+            slip.signatures || []
+        ));
+    } catch (error) {
+        showToast('error', error.message || 'Unable to print the return slip.');
+    }
+}
+
+function buildReturnSlipDocument(header, items, signatures = []) {
+    const totals = items.reduce(
+        (sum, item) => ({
+            delivered: sum.delivered + Number(item.QuantityDelivered || 0),
+            accepted: sum.accepted + Number(item.QuantityAccepted || 0),
+            rejected: sum.rejected + Number(item.QuantityRejected || 0)
+        }),
+        { delivered: 0, accepted: 0, rejected: 0 }
+    );
+
+    const contact = [header.SupplierContact, header.SupplierPhone, header.SupplierEmail].filter(Boolean).join(' \u00b7 ');
+
+    return {
+        title: 'RETURN SLIP',
+        code: 'RS-' + pad(header.DRID),
+        codeLabel: 'Slip No.',
+        status: header.Status,
+        salonName: header.SalonName,
+        salonTagline: header.SalonTagline,
+        meta: [
+            { label: 'Delivery date', value: formatPrintDate(header.DeliveryDate) },
+            { label: 'Supplier DR', value: header.SupplierDRNumber },
+            { label: 'Purchase order', value: formatPO(header.POID) },
+            { label: 'PO status', value: header.POStatus },
+            { label: 'Replenishment', value: formatRepF(header.RepFID) },
+            { label: 'Recorded by', value: header.RecordedByName }
+        ],
+        parties: [
+            {
+                title: 'Return to supplier',
+                lines: [
+                    header.SupplierName,
+                    header.SupplierCode ? 'Supplier code: ' + header.SupplierCode : '',
+                    contact,
+                    header.SupplierAddress
+                ]
+            },
+            {
+                title: 'Return reference',
+                lines: [
+                    'Original PO: ' + formatPO(header.POID),
+                    header.OriginRequisitionID
+                        ? 'Origin requisition: ' + formatRF(header.OriginRequisitionID)
+                        : 'Stock replenishment',
+                    'Outstanding on PO: ' + header.OutstandingQuantity
+                ]
+            }
+        ],
+        sections: [
+            {
+                type: 'table',
+                title: 'Returned items',
+                columns: [
+                    { label: '#', align: 'center' },
+                    { label: 'Item code' },
+                    { label: 'Description' },
+                    { label: 'Unit' },
+                    { label: 'Delivered', align: 'right' },
+                    { label: 'Accepted', align: 'right' },
+                    { label: 'Rejected', align: 'right' },
+                    { label: 'Remarks' }
+                ],
+                rows: items.map((item, index) => [
+                    index + 1,
+                    item.ItemCode,
+                    item.ItemName,
+                    item.UnitOfMeasure,
+                    item.QuantityDelivered,
+                    item.QuantityAccepted,
+                    item.QuantityRejected,
+                    item.Remarks
+                ]),
+                foot: [[
+                    { text: 'Total', colSpan: 4, align: 'right' },
+                    { text: totals.delivered, align: 'right' },
+                    { text: totals.accepted, align: 'right' },
+                    { text: totals.rejected, align: 'right' },
+                    { text: '' }
+                ]]
+            }
+        ],
+        notes: [
+            header.Notes ? { label: 'Inspection notes:', value: header.Notes } : null,
+            header.ReplacementRequestedAt
+                ? { label: 'Replacement requested:', value: formatPrintDate(header.ReplacementRequestedAt, true) }
+                : null
+        ].filter(Boolean),
+        signatures: [
+            toPrintSignatureBlock(findStageSignature(signatures, 'Recorded'), 'Recorded by', header.RecordedByName),
+            { name: ' ', label: 'Supplier representative' },
+            toPrintSignatureBlock(findStageSignature(signatures, 'Approved'), 'Approved by', ' ')
+        ]
+    };
+}
+
+function promptAndSendReplacementEmail(root, receipt, po) {
+    if (root.querySelector('.purchasing-remove-dialog')) {
+        return;
+    }
+
+    const recipient = String(po.SupplierEmail || receipt.SupplierEmail || '').trim();
+    const poCode = formatPO(po.POID);
+    const drCode = receipt.SupplierDRNumber || formatDR(receipt.DRID);
+    const replacementQty = Math.max(
+        0,
+        Math.min(Number(receipt.QuantityRejected || 0), Number(po.OutstandingQuantity || 0))
+    );
+
+    const defaultSubject = `Replacement Request: ${poCode} \u2014 ${po.ItemName}`;
+    const defaultBody = [
+        `Dear ${po.SupplierName || 'Supplier'},`,
+        '',
+        `We are requesting a replacement for the rejected item(s) under ${poCode}.`,
+        '',
+        `Item: ${po.ItemName}`,
+        `Delivery Reference: ${drCode}`,
+        `Replacement Quantity Needed: ${replacementQty} unit(s)`,
+        `Discrepancy / Inspection Notes: ${receipt.Notes || 'Rejected upon delivery inspection.'}`,
+        '',
+        'Kindly confirm the earliest schedule for the replacement delivery.',
+        '',
+        'Thank you.'
+    ].join('\n');
+
+    const dialog = document.createElement('dialog');
+    dialog.className = 'purchasing-remove-dialog purchasing-draft-dialog';
+
+    const content = document.createElement('div');
+    content.className = 'purchasing-remove-content';
+
+    const heading = document.createElement('h3');
+    heading.textContent = `Replacement Email Draft \u2014 ${poCode}`;
+
+    const intro = document.createElement('p');
+    intro.textContent = 'Review or customize the email draft below before sending to the supplier.';
+
+    content.append(heading, intro);
+
+    if (recipient) {
+        const recipientBox = document.createElement('span');
+        recipientBox.className = 'purchasing-email-recipient';
+        recipientBox.textContent = `To: ${po.SupplierName || 'Supplier'} <${recipient}>`;
+        content.appendChild(recipientBox);
+    } else {
+        const warningBox = document.createElement('div');
+        warningBox.className = 'purchasing-email-warning';
+        warningBox.textContent = 'This supplier has no email address on file. Update the supplier record under Suppliers before sending.';
+        content.appendChild(warningBox);
+    }
+
+    const fields = document.createElement('div');
+    fields.className = 'purchasing-draft-fields';
+
+    const subjectLabel = document.createElement('label');
+    subjectLabel.textContent = 'Subject';
+    const subjectInput = document.createElement('input');
+    subjectInput.type = 'text';
+    subjectInput.maxLength = 250;
+    subjectInput.value = defaultSubject;
+    subjectLabel.appendChild(subjectInput);
+
+    const bodyLabel = document.createElement('label');
+    bodyLabel.textContent = 'Message Draft';
+    const bodyInput = document.createElement('textarea');
+    bodyInput.rows = 8;
+    bodyInput.maxLength = 4000;
+    bodyInput.value = defaultBody;
+    bodyLabel.appendChild(bodyInput);
+
+    fields.append(subjectLabel, bodyLabel);
+    content.appendChild(fields);
+
+    const actions = document.createElement('div');
+    actions.className = 'purchasing-remove-actions';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn btn--ghost';
+    cancelBtn.textContent = 'Cancel';
+    cancelBtn.addEventListener('click', () => dialog.close());
+
+    const sendBtn = document.createElement('button');
+    sendBtn.type = 'button';
+    sendBtn.className = 'btn btn--primary';
+    sendBtn.textContent = 'Send Email';
+    sendBtn.disabled = !recipient;
+
+    sendBtn.addEventListener('click', async () => {
+        const draftSubject = subjectInput.value.trim();
+        const draftBody = bodyInput.value.trim();
+        if (!draftSubject) {
+            subjectInput.focus();
+            showToast('error', 'Please enter an email subject.');
+            return;
+        }
+        if (!draftBody) {
+            bodyInput.focus();
+            showToast('error', 'Please enter the replacement message before sending.');
+            return;
+        }
+
+        sendBtn.disabled = true;
+        dialog.close();
+        dialog.remove();
+
+        drBusy = true;
+        setDrStatusMessage(root, `Sending replacement request for ${poCode} to ${recipient}...`);
+
+        try {
+            const res = await invoke('ReceivingSendReplacementEmail', {
+                poID: String(po.POID),
+                drID: String(receipt.DRID),
+                replacementQty: String(replacementQty),
+                deliveryReference: drCode,
+                subject: draftSubject,
+                body: draftBody
+            });
+            const msg = res?.Message || `Replacement request for ${poCode} was emailed to ${recipient}.`;
+            setDrStatusMessage(root, msg);
+            showToast('success', msg);
+            await reloadAll(root);
+        } catch (error) {
+            setDrStatusMessage(root, error.message);
+            showToast('error', error.message || `Unable to send replacement email for ${poCode}.`);
+        } finally {
+            drBusy = false;
+        }
+    });
+
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+
+    actions.append(cancelBtn, sendBtn);
+    content.appendChild(actions);
+    dialog.appendChild(content);
+    root.appendChild(dialog);
+    dialog.showModal();
+    if (recipient) sendBtn.focus(); else cancelBtn.focus();
 }
 
 /**
@@ -404,7 +969,7 @@ function buildReceivingReport(receipt) {
                     {
                         label: 'Origin requisition',
                         value: receipt.OriginRequisitionID
-                            ? 'RF-' + pad(receipt.OriginRequisitionID)
+                            ? formatRF(receipt.OriginRequisitionID)
                             : null
                     },
                     {
@@ -770,6 +1335,9 @@ function formatDate(value, withTime) {
  */
 export function destroy() {
     refreshHandler = null;
+    drBusy = false;
+    dispatchedPOsData = [];
+    deliveryChecksData = [];
     modalRepF = null;
     selectedDRID = null;
     receiveSignaturePad = null;
