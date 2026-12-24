@@ -20,5 +20,23 @@ namespace JustMakeOverSalonApp.Core.Contracts
                 ? "PO-" + poID.ToString("D4", CultureInfo.InvariantCulture)
                 : string.Empty;
         }
+
+        public static string FormatUnitWithContent(string unitOfMeasure, string contentSize)
+        {
+            string uom = (unitOfMeasure ?? string.Empty).Trim();
+            string content = (contentSize ?? string.Empty).Trim();
+
+            if (string.IsNullOrEmpty(uom))
+            {
+                return content;
+            }
+
+            if (string.IsNullOrEmpty(content))
+            {
+                return uom;
+            }
+
+            return uom + " (" + content + ")";
+        }
     }
 }

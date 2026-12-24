@@ -6,6 +6,7 @@ using System.Net;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using JustMakeOverSalonApp.Core.Contracts;
 using JustMakeOverSalonApp.Core.Data;
 using JustMakeOverSalonApp.Core.Models;
 using JustMakeOverSalonApp.Core.Validation;
@@ -445,7 +446,9 @@ namespace JustMakeOverSalonApp.Purchasing.Services
 
             string itemCode = ReadString(order, "ItemCode", string.Empty);
             string itemName = ReadString(order, "ItemName", string.Empty);
-            string uom = ReadString(order, "UnitOfMeasure", "unit");
+            string uom = DocumentCodeFormatter.FormatUnitWithContent(
+                ReadString(order, "UnitOfMeasure", "unit"),
+                ReadString(order, "ContentSize", string.Empty));
             int qtyOrdered = ReadInt(order, "QuantityOrdered");
             decimal unitPrice = ReadDecimal(order, "UnitPrice");
             decimal totalAmount = ReadDecimal(order, "TotalAmount");

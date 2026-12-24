@@ -8,6 +8,7 @@ import { invoke } from '../../assets/js/core/bridge.js';
 import { getUser, hasPermission } from '../../assets/js/core/state.js';
 import { showToast } from '../../assets/js/components/toast.js';
 import { formatRF } from '../../assets/js/components/formatters.js';
+import { paginateTable } from '../../assets/js/components/data-table.js';
 import {
     printDocument,
     formatPrintDate,
@@ -103,6 +104,7 @@ const REPORT_CATALOG = [
             { key: 'ItemName', label: 'Item' },
             { key: 'CategoryName', label: 'Category' },
             { key: 'UnitOfMeasure', label: 'Unit' },
+            { key: 'ExpirationDate', label: 'Expiration', type: 'date' },
             { key: 'QuantityOnHand', label: 'On Hand', type: 'int', align: 'right', total: true },
             { key: 'QuantityReserved', label: 'Reserved', type: 'int', align: 'right', total: true },
             { key: 'QuantityAvailable', label: 'Available', type: 'int', align: 'right', total: true },
@@ -130,6 +132,8 @@ const REPORT_CATALOG = [
             { key: 'ItemCode', label: 'Code' },
             { key: 'ItemName', label: 'Item' },
             { key: 'CategoryName', label: 'Category' },
+            { key: 'UnitOfMeasure', label: 'Unit' },
+            { key: 'ExpirationDate', label: 'Expiration', type: 'date' },
             { key: 'QuantityOnHand', label: 'On Hand', type: 'int', align: 'right', total: true },
             { key: 'QuantityReserved', label: 'Reserved', type: 'int', align: 'right', total: true },
             { key: 'QuantityAvailable', label: 'Available', type: 'int', align: 'right', total: true },
@@ -1283,6 +1287,7 @@ function renderReportTable(root) {
 
     if (rows.length === 0) {
         tbody.innerHTML = `<tr><td colspan="${cols.length}" class="data-table__empty">No matching records for the selected filters.</td></tr>`;
+        paginateTable(root.querySelector('#reportResultTable'), { pageSize: 10, resetPage: true });
         return;
     }
 
@@ -1325,6 +1330,8 @@ function renderReportTable(root) {
     if (hasTotalCols) {
         tfoot.appendChild(buildSubtotalTr(`Grand Total (${rows.length} rows)`, rows, cols, ''));
     }
+
+    paginateTable(root.querySelector('#reportResultTable'), { pageSize: 10, resetPage: true });
 }
 
 function buildDataTr(row, cols) {

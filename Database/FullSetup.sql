@@ -248,6 +248,28 @@ BEGIN
 END;
 GO
 
+CREATE FUNCTION [dbo].[fn_FormatUnitWithContent]
+(
+    @UnitOfMeasure NVARCHAR(40),
+    @ContentSize NVARCHAR(40)
+)
+RETURNS NVARCHAR(90)
+WITH SCHEMABINDING
+AS
+BEGIN
+    DECLARE @uom NVARCHAR(40) = NULLIF(LTRIM(RTRIM(@UnitOfMeasure)), N'');
+    DECLARE @size NVARCHAR(40) = NULLIF(LTRIM(RTRIM(@ContentSize)), N'');
+
+    IF @uom IS NULL
+        RETURN @size;
+
+    IF @size IS NULL
+        RETURN @uom;
+
+    RETURN CONCAT(@uom, N' (', @size, N')');
+END;
+GO
+
 -- 3. TABLES, CONSTRAINTS & INDEXES
 CREATE TABLE [dbo].[ACKNOWLEDGEMENT_RECEIPT_DETAILS] (
     [ARDetailID] [int] IDENTITY(1,1) NOT NULL,
@@ -498,6 +520,8 @@ CREATE TABLE [dbo].[ITEMS] (
     [ReorderPoint] [int] NOT NULL CONSTRAINT [DF_ITEMS_ReorderPoint] DEFAULT ((10)),
     [UnitPrice] [decimal](10,2) NOT NULL,
     [IsActive] [bit] NOT NULL CONSTRAINT [DF_ITEMS_IsActive] DEFAULT ((1)),
+    [ContentSize] [nvarchar](40) NULL,
+    [ExpirationDate] [date] NULL,
     CONSTRAINT [PK_ITEMS] PRIMARY KEY CLUSTERED ([ItemID] ASC),
     CONSTRAINT [UQ_ITEMS_ItemCode] UNIQUE NONCLUSTERED ([ItemCode] ASC),
     CONSTRAINT [CK_ITEMS_ReorderPoint] CHECK ([ReorderPoint]>=(0)),
@@ -985,7 +1009,10 @@ SELECT
     em.EmailStatus,
     em.SentAt AS EmailSentAt,
     em.RecipientEmail AS EmailRecipient,
-    em.ErrorMessage AS EmailErrorMessage
+    em.ErrorMessage AS EmailErrorMessage,
+    i.UnitOfMeasure,
+    i.ContentSize,
+    i.ExpirationDate
 FROM dbo.PURCHASE_ORDERS po
 INNER JOIN dbo.PURCHASE_REQUESTS pr ON pr.PRID = po.PRID
 INNER JOIN dbo.REPLENISHMENT_REQUESTS rr ON rr.RepFID = pr.RepFID
@@ -1738,6 +1765,7 @@ BEGIN
             rd.RequisitionDetailID,
             rd.ItemID,
             i.ItemName,
+            dbo.fn_FormatUnitWithContent(i.UnitOfMeasure, i.ContentSize) AS UnitDisplay,
             ISNULL(rd.QuantityApproved, rd.QuantityRequested) AS TargetQty,
             ISNULL(res.ActiveReserved, 0) AS ActiveReserved,
             ISNULL(openAr.OpenQty, 0) AS OpenARQty,
@@ -1812,7 +1840,7 @@ BEGIN
         r.Justification,
         (
             SELECT STRING_AGG(
-                CONCAT(ls.ItemName, N' (Qty: ', ls.DeliverableQty, N')'),
+                CONCAT(ls.ItemName, N' [', ls.UnitDisplay, N'] (Qty: ', ls.DeliverableQty, N')'),
                 N'; '
             ) WITHIN GROUP (ORDER BY ls.RequisitionDetailID)
             FROM LineSplit ls
@@ -1823,7 +1851,7 @@ BEGIN
             SELECT STRING_AGG(
                 CONCAT(
                     ls.ItemName,
-                    N' (Short: ', ls.ShortageQty,
+                    N' [', ls.UnitDisplay, N'] (Short: ', ls.ShortageQty,
                     CASE
                         WHEN ls.ExpectedDate IS NOT NULL
                             THEN CONCAT(N', ETA: ', CONVERT(VARCHAR(10), ls.ExpectedDate, 120))
@@ -1862,7 +1890,7 @@ BEGIN
           WHERE ls.RequisitionID = r.RequisitionID
             AND ls.DeliverableQty > 0
       )
-    ORDER BY r.RequestDate;
+    ORDER BY r.RequestDate DESC, r.RequisitionID DESC;
 
     /* Result set 2: acknowledgement receipts.
        Delivery managers (Admin, Inventory Staff) see all receipts;
@@ -1895,7 +1923,7 @@ BEGIN
                 CONCAT
                 (
                     i.ItemName,
-                    N' (Qty: ',
+                    N' [', dbo.fn_FormatUnitWithContent(i.UnitOfMeasure, i.ContentSize), N'] (Qty: ',
                     CAST(di.Quantity AS NVARCHAR(20)),
                     N')'
                 ),
@@ -2101,7 +2129,9 @@ BEGIN
         i.ItemCode,
         i.ItemName,
         i.UnitOfMeasure,
-        di.Quantity
+        di.Quantity,
+        i.ContentSize,
+        i.ExpirationDate
     FROM dbo.DELIVERY_ITEMS di
     INNER JOIN dbo.ITEMS i
         ON i.ItemID = di.ItemID
@@ -3856,11 +3886,17 @@ CREATE   PROCEDURE usp_Inventory_CreateItem
     @UnitOfMeasure NVARCHAR(40),
     @ReorderPoint INT,
     @UnitPrice DECIMAL(18,2),
-    @InitialQuantity INT
+    @InitialQuantity INT,
+    @ContentSize NVARCHAR(40) = NULL,
+    @ExpirationDate DATE = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
     SET XACT_ABORT ON;
+
+    SET @ItemName = NULLIF(LTRIM(RTRIM(@ItemName)), N'');
+    SET @UnitOfMeasure = NULLIF(LTRIM(RTRIM(@UnitOfMeasure)), N'');
+    SET @ContentSize = NULLIF(LTRIM(RTRIM(@ContentSize)), N'');
 
     -- Kani nga block kay para sa auto-generation sa ItemCode kung wala gihatag.
     IF NULLIF(LTRIM(RTRIM(@ItemCode)), '') IS NULL
@@ -3915,8 +3951,8 @@ BEGIN
 
     BEGIN TRANSACTION;
 
-    INSERT INTO ITEMS (ItemCode, ItemName, CategoryID, UnitOfMeasure, ReorderPoint, UnitPrice, IsActive)
-    VALUES (@ItemCode, @ItemName, @CategoryID, @UnitOfMeasure, @ReorderPoint, @UnitPrice, 1);
+    INSERT INTO ITEMS (ItemCode, ItemName, CategoryID, UnitOfMeasure, ReorderPoint, UnitPrice, IsActive, ContentSize, ExpirationDate)
+    VALUES (@ItemCode, @ItemName, @CategoryID, @UnitOfMeasure, @ReorderPoint, @UnitPrice, 1, @ContentSize, @ExpirationDate);
 
     DECLARE @NewItemID INT = SCOPE_IDENTITY();
 
@@ -3963,7 +3999,9 @@ BEGIN
            inv.QuantityOnHand, inv.QuantityReserved,
            (inv.QuantityOnHand - inv.QuantityReserved) AS QuantityAvailable,
            CAST(CASE WHEN (inv.QuantityOnHand - inv.QuantityReserved) <= i.ReorderPoint
-                THEN 1 ELSE 0 END AS BIT) AS IsLowStock
+                THEN 1 ELSE 0 END AS BIT) AS IsLowStock,
+           i.ContentSize,
+           i.ExpirationDate
     FROM ITEMS i
     INNER JOIN CATEGORIES c ON c.CategoryID = i.CategoryID
     INNER JOIN INVENTORY inv ON inv.ItemID = i.ItemID
@@ -4168,6 +4206,8 @@ BEGIN
             i.ItemCode,
             i.ItemName,
             i.UnitOfMeasure,
+            i.ContentSize,
+            i.ExpirationDate,
             rd.QuantityRequested,
             ISNULL(rd.QuantityApproved, rd.QuantityRequested) AS TargetQuantity,
             rd.QuantityApproved,
@@ -4297,15 +4337,7 @@ BEGIN
         FROM DetailProgress dp
         WHERE dp.RequisitionID = r.RequisitionID
     ) agg
-    ORDER BY
-        CASE
-            WHEN r.Status = N'Approved' AND ISNULL(agg.TotalReserved, 0) > 0 THEN 0
-            WHEN r.Status = N'Approved' THEN 1
-            WHEN r.Status = N'Pending' THEN 2
-            ELSE 3
-        END,
-        r.RequiredDate ASC,
-        r.RequisitionID DESC;
+    ORDER BY r.RequestDate DESC, r.RequisitionID DESC;
 
     SELECT
         rd.RequisitionID,
@@ -4337,7 +4369,9 @@ BEGIN
         repf.Status AS RepFStatus,
         repf.POID,
         repf.POStatus,
-        repf.ExpectedDeliveryDate
+        repf.ExpectedDeliveryDate,
+        i.ContentSize,
+        i.ExpirationDate
     FROM dbo.REQUISITION_DETAILS rd
     INNER JOIN dbo.REQUISITIONS r ON r.RequisitionID = rd.RequisitionID
     INNER JOIN dbo.ITEMS i ON i.ItemID = rd.ItemID
@@ -4523,7 +4557,10 @@ BEGIN
             SELECT SettingValue
             FROM dbo.SYSTEM_SETTINGS
             WHERE SettingKey = 'SalonTagline'
-        ) AS SalonTagline
+        ) AS SalonTagline,
+        i.ContentSize,
+        i.ExpirationDate,
+        dbo.fn_FormatUnitWithContent(i.UnitOfMeasure, i.ContentSize) AS UnitDisplay
     FROM dbo.REPLENISHMENT_REQUESTS rr
     INNER JOIN dbo.ITEMS i
         ON i.ItemID = rr.ItemID
@@ -4645,7 +4682,10 @@ BEGIN
             SELECT SettingValue
             FROM dbo.SYSTEM_SETTINGS
             WHERE SettingKey = 'SalonTagline'
-        ) AS SalonTagline
+        ) AS SalonTagline,
+        i.ContentSize,
+        i.ExpirationDate,
+        dbo.fn_FormatUnitWithContent(i.UnitOfMeasure, i.ContentSize) AS UnitDisplay
     FROM dbo.ITEMS i
     LEFT JOIN dbo.CATEGORIES cat
         ON cat.CategoryID = i.CategoryID
@@ -5509,15 +5549,20 @@ CREATE   PROCEDURE usp_Inventory_UpdateItem
     @UnitOfMeasure NVARCHAR(40),
     @ReorderPoint INT,
     @UnitPrice DECIMAL(18,2),
-    @IsActive BIT
+    @IsActive BIT,
+    @ContentSize NVARCHAR(40) = NULL,
+    @ExpirationDate DATE = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
     SET XACT_ABORT ON;
 
-    IF NULLIF(LTRIM(RTRIM(@ItemCode)), '') IS NULL
-       OR NULLIF(LTRIM(RTRIM(@ItemName)), '') IS NULL
-       OR NULLIF(LTRIM(RTRIM(@UnitOfMeasure)), '') IS NULL
+    SET @ItemCode = NULLIF(LTRIM(RTRIM(@ItemCode)), '');
+    SET @ItemName = NULLIF(LTRIM(RTRIM(@ItemName)), N'');
+    SET @UnitOfMeasure = NULLIF(LTRIM(RTRIM(@UnitOfMeasure)), N'');
+    SET @ContentSize = NULLIF(LTRIM(RTRIM(@ContentSize)), N'');
+
+    IF @ItemCode IS NULL OR @ItemName IS NULL OR @UnitOfMeasure IS NULL
         THROW 50307, 'Item code, name, and unit of measure are required.', 1;
 
     IF @ReorderPoint < 0 OR @UnitPrice < 0
@@ -5549,7 +5594,8 @@ BEGIN
     UPDATE ITEMS
     SET ItemCode = @ItemCode, ItemName = @ItemName, CategoryID = @CategoryID,
         UnitOfMeasure = @UnitOfMeasure, ReorderPoint = @ReorderPoint,
-        UnitPrice = @UnitPrice, IsActive = @IsActive
+        UnitPrice = @UnitPrice, IsActive = @IsActive,
+        ContentSize = @ContentSize, ExpirationDate = @ExpirationDate
     WHERE ItemID = @ItemID;
 
     INSERT INTO USER_AUDIT_LOGS (ActorUserID, TargetUserID, ActionType, Description)
@@ -6314,7 +6360,10 @@ BEGIN
         i.ItemName,
         dd.QuantityAccepted,
         dr.DeliveryDate,
-        dr.Notes
+        dr.Notes,
+        i.UnitOfMeasure,
+        i.ContentSize,
+        i.ExpirationDate
     FROM dbo.DELIVERY_RECEIPTS dr
     INNER JOIN dbo.PURCHASING_DR_TRACKING tr ON tr.DRID = dr.DRID
     INNER JOIN dbo.DELIVERY_RECEIPT_DETAILS dd ON dd.DRID = dr.DRID
@@ -6419,7 +6468,10 @@ BEGIN
             SELECT SettingValue
             FROM dbo.SYSTEM_SETTINGS
             WHERE SettingKey = 'SalonTagline'
-        ) AS SalonTagline
+        ) AS SalonTagline,
+        i.ContentSize,
+        i.ExpirationDate,
+        dbo.fn_FormatUnitWithContent(i.UnitOfMeasure, i.ContentSize) AS UnitDisplay
     FROM dbo.PURCHASE_ORDERS po
     INNER JOIN dbo.PURCHASE_REQUESTS pr
         ON pr.PRID = po.PRID
@@ -6568,7 +6620,10 @@ BEGIN
         dd.QuantityDelivered,
         dd.QuantityAccepted,
         dd.QuantityRejected,
-        dd.Remarks
+        dd.Remarks,
+        i.ContentSize,
+        i.ExpirationDate,
+        dbo.fn_FormatUnitWithContent(i.UnitOfMeasure, i.ContentSize) AS UnitDisplay
     FROM dbo.DELIVERY_RECEIPT_DETAILS dd
     INNER JOIN dbo.ITEMS i
         ON i.ItemID = dd.ItemID
@@ -9068,7 +9123,10 @@ BEGIN
         i.ItemName,
         rr.QuantityNeeded - rr.QuantityReceived AS QuantityNeeded,
         rr.QuantityReceived,
-        rr.OriginRequisitionID
+        rr.OriginRequisitionID,
+        i.UnitOfMeasure,
+        i.ContentSize,
+        i.ExpirationDate
     FROM dbo.REPLENISHMENT_REQUESTS rr
     INNER JOIN dbo.ITEMS i
         ON i.ItemID = rr.ItemID
@@ -9133,7 +9191,10 @@ BEGIN
             END
             AS BIT
         ) AS OriginCancelled,
-        pr.DateCreated
+        pr.DateCreated,
+        i.UnitOfMeasure,
+        i.ContentSize,
+        i.ExpirationDate
     FROM dbo.PURCHASE_REQUESTS pr
     INNER JOIN dbo.REPLENISHMENT_REQUESTS rr
         ON rr.RepFID = pr.RepFID
@@ -9280,7 +9341,10 @@ BEGIN
         v.StockedQuantity,
         v.OutstandingQuantity,
         v.Status,
-        v.ExpectedDate
+        v.ExpectedDate,
+        v.UnitOfMeasure,
+        v.ContentSize,
+        v.ExpirationDate
     FROM dbo.vw_PurchasingWorkspacePO v
     WHERE v.Status IN (N'Sent to Supplier', N'Partially Delivered')
       AND v.OutstandingQuantity > 0
@@ -9304,7 +9368,10 @@ BEGIN
         v.SupplierName,
         v.SupplierEmail,
         ISNULL(v.OutstandingQuantity, 0) AS POOutstandingQuantity,
-        v.Status AS POStatus
+        v.Status AS POStatus,
+        v.UnitOfMeasure,
+        v.ContentSize,
+        v.ExpirationDate
     FROM dbo.DELIVERY_RECEIPTS dr
     LEFT JOIN dbo.PURCHASING_DR_TRACKING tr ON tr.DRID = dr.DRID
     LEFT JOIN dbo.DELIVERY_RECEIPT_DETAILS d ON d.DRID = dr.DRID
@@ -9467,7 +9534,8 @@ BEGIN
         THROW 50342, 'You do not have permission to view the receiving items.', 1;
 
     SELECT i.ItemID, i.ItemCode, i.ItemName, i.UnitOfMeasure,
-           inv.QuantityOnHand, (inv.QuantityOnHand - inv.QuantityReserved) AS QuantityAvailable
+           inv.QuantityOnHand, (inv.QuantityOnHand - inv.QuantityReserved) AS QuantityAvailable,
+           i.ContentSize, i.ExpirationDate
     FROM ITEMS i
     INNER JOIN INVENTORY inv ON inv.ItemID = i.ItemID
     WHERE i.IsActive = 1
@@ -9494,7 +9562,8 @@ BEGIN
     SELECT f.RepFID, f.ItemID, i.ItemCode, i.ItemName, i.UnitOfMeasure,
            f.QuantityNeeded, f.DateGenerated,
            inv.QuantityOnHand, (inv.QuantityOnHand - inv.QuantityReserved) AS QuantityAvailable,
-           f.QuantityReceived
+           f.QuantityReceived,
+           i.ContentSize, i.ExpirationDate
     FROM REPLENISHMENT_REQUESTS f
     INNER JOIN ITEMS i ON i.ItemID = f.ItemID
     INNER JOIN INVENTORY inv ON inv.ItemID = f.ItemID
@@ -9610,7 +9679,10 @@ BEGIN
             SELECT SettingValue
             FROM dbo.SYSTEM_SETTINGS
             WHERE SettingKey = 'SalonTagline'
-        ) AS SalonTagline
+        ) AS SalonTagline,
+        i.ContentSize,
+        i.ExpirationDate,
+        dbo.fn_FormatUnitWithContent(i.UnitOfMeasure, i.ContentSize) AS UnitDisplay
     FROM dbo.INVENTORY_LOGS l
     INNER JOIN dbo.ITEMS i
         ON i.ItemID = l.ItemID
@@ -10544,7 +10616,7 @@ BEGIN
             ItemCode VARCHAR(30),
             ItemName NVARCHAR(200),
             CategoryName NVARCHAR(100),
-            UnitOfMeasure NVARCHAR(40),
+            UnitOfMeasure NVARCHAR(90),
             TransactionType VARCHAR(40),
             ReferenceDisplay VARCHAR(40),
             SourceDisplay VARCHAR(30),
@@ -10562,7 +10634,7 @@ BEGIN
             i.ItemCode,
             i.ItemName,
             ISNULL(c.CategoryName, N'Uncategorized'),
-            i.UnitOfMeasure,
+            dbo.fn_FormatUnitWithContent(i.UnitOfMeasure, i.ContentSize),
             l.TransactionType,
             CASE l.ReferenceType
                 WHEN 'RECEIVING' THEN 'RR-' + RIGHT('0000' + CAST(l.ReferenceID AS VARCHAR(10)), 4)
@@ -10633,7 +10705,9 @@ BEGIN
             ItemCode VARCHAR(30),
             ItemName NVARCHAR(200),
             CategoryName NVARCHAR(100),
-            UnitOfMeasure NVARCHAR(40),
+            UnitOfMeasure NVARCHAR(90),
+            ContentSize NVARCHAR(40),
+            ExpirationDate DATE,
             UnitPrice DECIMAL(18,2),
             ReorderPoint INT,
             QuantityOnHand INT,
@@ -10651,7 +10725,9 @@ BEGIN
             i.ItemCode,
             i.ItemName,
             ISNULL(c.CategoryName, N'Uncategorized'),
-            i.UnitOfMeasure,
+            dbo.fn_FormatUnitWithContent(i.UnitOfMeasure, i.ContentSize),
+            i.ContentSize,
+            i.ExpirationDate,
             i.UnitPrice,
             i.ReorderPoint,
             pos.OnHandAsOf,
@@ -10734,6 +10810,8 @@ BEGIN
             ItemName,
             CategoryName,
             UnitOfMeasure,
+            ContentSize,
+            ExpirationDate,
             QuantityOnHand,
             QuantityReserved,
             QuantityAvailable,
@@ -12379,7 +12457,10 @@ BEGIN
         i.UnitOfMeasure,
         rd.QuantityRequested,
         rd.QuantityApproved,
-        rd.Status AS DetailStatus
+        rd.Status AS DetailStatus,
+        i.ContentSize,
+        i.ExpirationDate,
+        dbo.fn_FormatUnitWithContent(i.UnitOfMeasure, i.ContentSize) AS UnitDisplay
     FROM dbo.REQUISITION_DETAILS rd
     INNER JOIN dbo.ITEMS i
         ON i.ItemID = rd.ItemID

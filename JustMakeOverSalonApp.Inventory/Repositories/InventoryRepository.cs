@@ -125,6 +125,10 @@ namespace JustMakeOverSalonApp.Inventory.Repositories
                 command.Parameters["@UnitPrice"].Precision = 18;
                 command.Parameters["@UnitPrice"].Scale = 2;
                 command.Parameters.Add("@InitialQuantity", SqlDbType.Int).Value = initialQuantity;
+                command.Parameters.Add("@ContentSize", SqlDbType.NVarChar, 40).Value =
+                    string.IsNullOrWhiteSpace(item.ContentSize) ? (object)DBNull.Value : item.ContentSize;
+                command.Parameters.Add("@ExpirationDate", SqlDbType.Date).Value =
+                    item.ExpirationDate.HasValue ? (object)item.ExpirationDate.Value.Date : DBNull.Value;
 
                 using (var reader = command.ExecuteReader())
                 {
@@ -163,6 +167,10 @@ namespace JustMakeOverSalonApp.Inventory.Repositories
                 command.Parameters["@UnitPrice"].Precision = 18;
                 command.Parameters["@UnitPrice"].Scale = 2;
                 command.Parameters.Add("@IsActive", SqlDbType.Bit).Value = item.IsActive;
+                command.Parameters.Add("@ContentSize", SqlDbType.NVarChar, 40).Value =
+                    string.IsNullOrWhiteSpace(item.ContentSize) ? (object)DBNull.Value : item.ContentSize;
+                command.Parameters.Add("@ExpirationDate", SqlDbType.Date).Value =
+                    item.ExpirationDate.HasValue ? (object)item.ExpirationDate.Value.Date : DBNull.Value;
 
                 command.ExecuteNonQuery();
             }
@@ -457,7 +465,9 @@ namespace JustMakeOverSalonApp.Inventory.Repositories
                 RepFStatus = reader.IsDBNull(13) ? null : reader.GetString(13),
                 POID = reader.IsDBNull(14) ? (int?)null : reader.GetInt32(14),
                 POStatus = reader.IsDBNull(15) ? null : reader.GetString(15),
-                ExpectedDeliveryDate = reader.IsDBNull(16) ? (DateTime?)null : reader.GetDateTime(16)
+                ExpectedDeliveryDate = reader.IsDBNull(16) ? (DateTime?)null : reader.GetDateTime(16),
+                ContentSize = reader.FieldCount > 17 && !reader.IsDBNull(17) ? reader.GetString(17) : null,
+                ExpirationDate = reader.FieldCount > 18 && !reader.IsDBNull(18) ? reader.GetDateTime(18) : (DateTime?)null
             };
         }
 
@@ -558,7 +568,9 @@ namespace JustMakeOverSalonApp.Inventory.Repositories
                 QuantityOnHand = reader.GetInt32(9),
                 QuantityReserved = reader.GetInt32(10),
                 QuantityAvailable = reader.GetInt32(11),
-                IsLowStock = reader.GetBoolean(12)
+                IsLowStock = reader.GetBoolean(12),
+                ContentSize = reader.FieldCount > 13 && !reader.IsDBNull(13) ? reader.GetString(13) : null,
+                ExpirationDate = reader.FieldCount > 14 && !reader.IsDBNull(14) ? reader.GetDateTime(14) : (DateTime?)null
             };
         }
 

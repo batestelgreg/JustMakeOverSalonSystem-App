@@ -239,7 +239,9 @@ namespace JustMakeOverSalonApp.Delivery.Repositories
                                 ItemCode = reader.GetString(1),
                                 ItemName = reader.GetString(2),
                                 UnitOfMeasure = reader.GetString(3),
-                                Quantity = reader.GetInt32(4)
+                                Quantity = reader.GetInt32(4),
+                                ContentSize = reader.FieldCount > 5 && !reader.IsDBNull(5) ? reader.GetString(5) : null,
+                                ExpirationDate = reader.FieldCount > 6 && !reader.IsDBNull(6) ? reader.GetDateTime(6) : (DateTime?)null
                             });
                         }
                     }

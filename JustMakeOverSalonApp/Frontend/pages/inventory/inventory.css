@@ -93,7 +93,14 @@
 
 .inventory-page .inventory-toolbar__filter {
     width: auto;
-    min-width: 210px;
+    min-width: 195px;
+}
+
+.inventory-page .inventory-toolbar__controls {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-wrap: wrap;
 }
 
 .inventory-page .inventory-req-items {

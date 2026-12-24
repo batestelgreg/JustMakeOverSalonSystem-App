@@ -9,6 +9,7 @@ import { invoke } from './bridge.js';
 import { publish, AppEvents } from './events.js';
 import { hasPermission } from './state.js';
 import { showToast } from '../components/toast.js';
+import { jumpToPaginatedRow } from '../components/data-table.js';
 
 // Informational notifications are marked read when opened.
 // Action-required notifications remain unread until their
@@ -347,6 +348,8 @@ export function highlightTargetRow(
 
             return;
         }
+
+        jumpToPaginatedRow(target);
 
         target.classList.add('is-highlighted');
 

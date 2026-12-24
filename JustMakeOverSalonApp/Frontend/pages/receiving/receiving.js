@@ -10,6 +10,7 @@ import { invoke } from '../../assets/js/core/bridge.js';
 import { hasPermission } from '../../assets/js/core/state.js';
 import { showToast } from '../../assets/js/components/toast.js';
 import { highlightTargetRow } from '../../assets/js/core/notification-nav.js';
+import { paginateTable } from '../../assets/js/components/data-table.js';
 import { createSignaturePad } from '../../assets/js/components/signature-pad.js';
 import {
     openSignatureDialog,
@@ -25,6 +26,8 @@ import {
     formatPO,
     formatDR,
     formatRepF,
+    formatUnit,
+    getExpiryInfo,
     padDocNumber
 } from '../../assets/js/components/formatters.js';
 
@@ -205,6 +208,7 @@ function renderDeliveryChecksTable(root) {
 
     if (deliveryChecksData.length === 0) {
         body.innerHTML = '<tr><td colspan="11" class="data-table__empty">No supplier delivery checks recorded yet.</td></tr>';
+        paginateTable(root.querySelector('#drHistoryTable'), { pageSize: 10, resetPage: true });
         return;
     }
 
@@ -234,7 +238,9 @@ function renderDeliveryChecksTable(root) {
             formatDR(record.DRID),
             record.SupplierDRNumber || '\u2014',
             formatPO(record.POID),
-            record.ItemName ? `${record.ItemName}${record.ItemCode ? ' (' + record.ItemCode + ')' : ''}` : '\u2014',
+            record.ItemName
+                ? `${record.ItemName}${record.ItemCode ? ' (' + record.ItemCode + ')' : ''}${record.UnitOfMeasure ? ' \u00b7 ' + formatUnit(record.UnitOfMeasure, record.ContentSize) : ''}`
+                : '\u2014',
             String(record.QuantityDelivered ?? 0),
             String(record.QuantityAccepted ?? 0),
             String(record.QuantityRejected ?? 0),
@@ -296,6 +302,8 @@ function renderDeliveryChecksTable(root) {
         row.appendChild(actionsCell);
         body.appendChild(row);
     });
+
+    paginateTable(root.querySelector('#drHistoryTable'), { pageSize: 10 });
 }
 
 function wireDeliveryCheckForm(root) {
@@ -512,7 +520,7 @@ function buildReturnSlipDocument(header, items, signatures = []) {
                     index + 1,
                     item.ItemCode,
                     item.ItemName,
-                    item.UnitOfMeasure,
+                    item.UnitDisplay || formatUnit(item.UnitOfMeasure, item.ContentSize),
                     item.QuantityDelivered,
                     item.QuantityAccepted,
                     item.QuantityRejected,
@@ -698,6 +706,7 @@ function renderCheckedDRTable(root) {
     if (checkedDRsData.length === 0) {
         body.innerHTML = '<tr><td colspan="7" class="data-table__empty">' +
             'No checked deliveries are waiting to be received.</td></tr>';
+        paginateTable(root.querySelector('#checkedDRTable'), { pageSize: 10, resetPage: true });
         return;
     }
 
@@ -712,7 +721,8 @@ function renderCheckedDRTable(root) {
             'DR-' + String(record.DRID).padStart(4, '0'),
             'PO-' + String(record.POID).padStart(4, '0'),
             record.SupplierDRNumber || '\u2014',
-            record.ItemName + ' (' + record.ItemCode + ')',
+            record.ItemName + ' (' + record.ItemCode + ')' +
+                (record.UnitOfMeasure ? ' \u00b7 ' + formatUnit(record.UnitOfMeasure, record.ContentSize) : ''),
             String(record.QuantityAccepted),
             formatDate(record.DeliveryDate)
         ];
@@ -738,6 +748,8 @@ function renderCheckedDRTable(root) {
         row.appendChild(actionsCell);
         body.appendChild(row);
     });
+
+    paginateTable(root.querySelector('#checkedDRTable'), { pageSize: 10 });
 }
 
 /**
@@ -793,6 +805,8 @@ function renderHistoryTable(root) {
 
         body.appendChild(row);
     });
+
+    paginateTable(root.querySelector('#historyTable'), { pageSize: 10 });
 }
 
 // Kani nga function kay nag-print sa real Receiving Report on-demand.
@@ -919,7 +933,7 @@ function buildReceivingReport(receipt) {
                     1,
                     receipt.ItemCode,
                     receipt.ItemName,
-                    receipt.UnitOfMeasure,
+                    receipt.UnitDisplay || formatUnit(receipt.UnitOfMeasure, receipt.ContentSize),
                     receipt.QuantityChange,
                     receipt.PreviousQuantity,
                     receipt.NewQuantity
@@ -1039,7 +1053,7 @@ function openReceiveModal(root, repF, preselectItemID) {
         itemInfo.classList.remove('u-hidden');
         itemInfo.textContent = repF.ItemName + ' (' + repF.ItemCode + ') \u2014 remaining ' +
             remaining + ' of ' + repF.QuantityNeeded + ' ' +
-            (repF.UnitOfMeasure || 'unit(s)') +
+            formatUnit(repF.UnitOfMeasure, repF.ContentSize) +
             ((repF.QuantityReceived || 0) > 0
                 ? ' (received ' + repF.QuantityReceived + ' so far)'
                 : '');
@@ -1058,8 +1072,8 @@ function openReceiveModal(root, repF, preselectItemID) {
         itemsData.forEach((item) => {
             const option = document.createElement('option');
             option.value = item.ItemID;
-            option.textContent = item.ItemName + ' (' + item.ItemCode + ') \u2014 on hand: ' +
-                item.QuantityOnHand;
+            const unitTxt = formatUnit(item.UnitOfMeasure, item.ContentSize);
+            option.textContent = `${item.ItemName} (${item.ItemCode} \u00b7 ${unitTxt}) \u2014 on hand: ${item.QuantityOnHand}`;
             select.appendChild(option);
         });
         if (preselectItemID) {
@@ -1088,7 +1102,9 @@ function openCheckedDRModal(root, record) {
 
     root.querySelector('#checkedDRInfo').textContent =
         record.ItemName + ' (' + record.ItemCode + ') \u2014 accepted ' +
-        record.QuantityAccepted + ' unit(s) from PO-' +
+        record.QuantityAccepted + ' ' +
+        (record.UnitOfMeasure ? formatUnit(record.UnitOfMeasure, record.ContentSize) : 'unit(s)') +
+        ' from PO-' +
         String(record.POID).padStart(4, '0') +
         (record.SupplierDRNumber ? ' (Supplier DR: ' + record.SupplierDRNumber + ')' : '') +
         ' \u00b7 delivered ' + formatDate(record.DeliveryDate);

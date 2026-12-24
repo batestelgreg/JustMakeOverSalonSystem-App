@@ -12,6 +12,8 @@ namespace JustMakeOverSalonApp.Inventory.Models
         public int CategoryID { get; set; }
         public string CategoryName { get; set; }
         public string UnitOfMeasure { get; set; }
+        public string ContentSize { get; set; }
+        public DateTime? ExpirationDate { get; set; }
         public int ReorderPoint { get; set; }
         public decimal UnitPrice { get; set; }
         public bool IsActive { get; set; }
@@ -116,6 +118,8 @@ namespace JustMakeOverSalonApp.Inventory.Models
         public string ItemCode { get; set; }
         public string ItemName { get; set; }
         public string UnitOfMeasure { get; set; }
+        public string ContentSize { get; set; }
+        public DateTime? ExpirationDate { get; set; }
         public int QuantityRequested { get; set; }
         public int? QuantityApproved { get; set; }
         public int QuantityReserved { get; set; }
