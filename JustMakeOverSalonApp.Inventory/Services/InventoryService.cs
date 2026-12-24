@@ -49,11 +49,12 @@ namespace JustMakeOverSalonApp.Inventory.Services
         public Task<CreateItemResult> CreateItemAsync(
             CurrentUser actor, string itemCode, string itemName,
             int categoryID, string unitOfMeasure, int reorderPoint,
-            decimal unitPrice, int initialQuantity)
+            decimal unitPrice, int initialQuantity,
+            string contentSize = null, DateTime? expirationDate = null)
         {
             actor.RequirePermission(PermissionCodes.InventoryCreate);
 
-            ValidateItemName(unitOfMeasure, itemName);
+            ValidateItemName(unitOfMeasure, itemName, contentSize);
 
             if (reorderPoint < 0)
             {
@@ -80,6 +81,8 @@ namespace JustMakeOverSalonApp.Inventory.Services
                     ItemName = itemName.Trim(),
                     CategoryID = categoryID,
                     UnitOfMeasure = unitOfMeasure.Trim(),
+                    ContentSize = string.IsNullOrWhiteSpace(contentSize) ? null : contentSize.Trim(),
+                    ExpirationDate = expirationDate?.Date,
                     ReorderPoint = reorderPoint,
                     UnitPrice = unitPrice
                 },
@@ -121,11 +124,12 @@ namespace JustMakeOverSalonApp.Inventory.Services
         public Task UpdateItemAsync(
             CurrentUser actor, int itemID, string itemCode, string itemName,
             int categoryID, string unitOfMeasure, int reorderPoint,
-            decimal unitPrice, bool isActive)
+            decimal unitPrice, bool isActive,
+            string contentSize = null, DateTime? expirationDate = null)
         {
             actor.RequirePermission(PermissionCodes.InventoryUpdate);
 
-            ValidateItemDetails(itemCode, itemName, unitOfMeasure);
+            ValidateItemDetails(itemCode, itemName, unitOfMeasure, contentSize);
 
             if (itemID <= 0)
             {
@@ -151,6 +155,8 @@ namespace JustMakeOverSalonApp.Inventory.Services
                     ItemName = itemName.Trim(),
                     CategoryID = categoryID,
                     UnitOfMeasure = unitOfMeasure.Trim(),
+                    ContentSize = string.IsNullOrWhiteSpace(contentSize) ? null : contentSize.Trim(),
+                    ExpirationDate = expirationDate?.Date,
                     ReorderPoint = reorderPoint,
                     UnitPrice = unitPrice,
                     IsActive = isActive
@@ -293,7 +299,7 @@ namespace JustMakeOverSalonApp.Inventory.Services
 
         // Kani nga validator kay para sa item form details nga may item code.
         private static void ValidateItemDetails(
-            string itemCode, string itemName, string unitOfMeasure)
+            string itemCode, string itemName, string unitOfMeasure, string contentSize)
         {
             if (string.IsNullOrWhiteSpace(itemCode))
             {
@@ -306,11 +312,11 @@ namespace JustMakeOverSalonApp.Inventory.Services
                     "The item code must be 30 characters or less.");
             }
 
-            ValidateItemName(unitOfMeasure, itemName);
+            ValidateItemName(unitOfMeasure, itemName, contentSize);
         }
 
         // Kani nga validator kay para sa create nga auto-generated code ra.
-        private static void ValidateItemName(string unitOfMeasure, string itemName)
+        private static void ValidateItemName(string unitOfMeasure, string itemName, string contentSize)
         {
             if (string.IsNullOrWhiteSpace(itemName))
             {
@@ -326,6 +332,11 @@ namespace JustMakeOverSalonApp.Inventory.Services
             if (string.IsNullOrWhiteSpace(unitOfMeasure))
             {
                 throw new BusinessException("The unit of measure is required.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(contentSize) && contentSize.Trim().Length > 40)
+            {
+                throw new BusinessException("The content / size must be 40 characters or less.");
             }
         }
     }

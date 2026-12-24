@@ -6,6 +6,7 @@
 import { invoke } from '../../assets/js/core/bridge.js';
 import { hasPermission } from '../../assets/js/core/state.js';
 import { showToast } from '../../assets/js/components/toast.js';
+import { paginateTable } from '../../assets/js/components/data-table.js';
 
 let suppliersData = [];
 let addSupplierHandler = null;
@@ -67,6 +68,7 @@ function renderSuppliersTable(root) {
     if (suppliersData.length === 0) {
         body.innerHTML = '<tr><td colspan="9" class="data-table__empty">' +
             'No suppliers yet. Add one to start building the purchasing master list.</td></tr>';
+        paginateTable(root.querySelector('#suppliersTable'), { pageSize: 10, resetPage: true });
         return;
     }
 
@@ -148,6 +150,8 @@ function renderSuppliersTable(root) {
 
         body.appendChild(row);
     });
+
+    paginateTable(root.querySelector('#suppliersTable'), { pageSize: 10 });
 }
 
 /**

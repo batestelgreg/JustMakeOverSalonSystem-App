@@ -11,6 +11,8 @@ namespace JustMakeOverSalonApp.Receiving.Models
         public string ItemCode { get; set; }
         public string ItemName { get; set; }
         public string UnitOfMeasure { get; set; }
+        public string ContentSize { get; set; }
+        public DateTime? ExpirationDate { get; set; }
         public int QuantityNeeded { get; set; }
         public DateTime DateGenerated { get; set; }
 
@@ -52,6 +54,8 @@ namespace JustMakeOverSalonApp.Receiving.Models
         public string ItemCode { get; set; }
         public string ItemName { get; set; }
         public string UnitOfMeasure { get; set; }
+        public string ContentSize { get; set; }
+        public DateTime? ExpirationDate { get; set; }
         public int QuantityOnHand { get; set; }
         public int QuantityAvailable { get; set; }
     }
@@ -71,6 +75,9 @@ namespace JustMakeOverSalonApp.Receiving.Models
         public int QuantityAccepted { get; set; }
         public DateTime DeliveryDate { get; set; }
         public string Notes { get; set; }
+        public string UnitOfMeasure { get; set; }
+        public string ContentSize { get; set; }
+        public DateTime? ExpirationDate { get; set; }
     }
 
     // Dispatched PO eligible for supplier delivery inspection in Receiving.
@@ -93,6 +100,9 @@ namespace JustMakeOverSalonApp.Receiving.Models
         public int OutstandingQuantity { get; set; }
         public string Status { get; set; }
         public DateTime? ExpectedDate { get; set; }
+        public string UnitOfMeasure { get; set; }
+        public string ContentSize { get; set; }
+        public DateTime? ExpirationDate { get; set; }
     }
 
     // Supplier delivery check / DR inspection history row.
@@ -116,6 +126,9 @@ namespace JustMakeOverSalonApp.Receiving.Models
         public string SupplierEmail { get; set; }
         public int POOutstandingQuantity { get; set; }
         public string POStatus { get; set; }
+        public string UnitOfMeasure { get; set; }
+        public string ContentSize { get; set; }
+        public DateTime? ExpirationDate { get; set; }
     }
 
     // Kani nga model kay nagdala sa TANANG page data sa usa ka database call

@@ -2,7 +2,8 @@ import { invoke } from '../../assets/js/core/bridge.js';
 import { getUser, hasPermission } from '../../assets/js/core/state.js';
 import { publish, AppEvents } from '../../assets/js/core/events.js';
 import { showToast } from '../../assets/js/components/toast.js';
-import { formatRF } from '../../assets/js/components/formatters.js';
+import { paginateTable } from '../../assets/js/components/data-table.js';
+import { formatRF, formatUnit } from '../../assets/js/components/formatters.js';
 import { createSignaturePad } from '../../assets/js/components/signature-pad.js';
 import {
     findStageSignature,
@@ -153,6 +154,7 @@ function renderAllocatedTable(root) {
             'No allocated requisitions right now. Approved requisitions ' +
             'appear here once every item is fully allocated.' +
             '</td></tr>';
+        paginateTable(root.querySelector('#allocatedTable'), { pageSize: 10, resetPage: true });
         return;
     }
 
@@ -195,6 +197,8 @@ function renderAllocatedTable(root) {
             );
         });
     }
+
+    paginateTable(root.querySelector('#allocatedTable'), { pageSize: 10 });
 }
 
 function renderDeliveriesTable(root) {
@@ -211,6 +215,7 @@ function renderDeliveriesTable(root) {
                 ? 'No acknowledgement receipts yet. Generate one from an allocated requisition.'
                 : 'No acknowledgement receipts yet.') +
             '</td></tr>';
+        paginateTable(root.querySelector('#deliveriesTable'), { pageSize: 10, resetPage: true });
         return;
     }
 
@@ -437,6 +442,8 @@ function renderDeliveriesTable(root) {
             );
         });
     }
+
+    paginateTable(root.querySelector('#deliveriesTable'), { pageSize: 10 });
 }
 
 async function handleGenerate(root, button) {
@@ -1237,7 +1244,7 @@ function buildCorrectionReport(header, items, signatures, documentSignatures = [
                     index + 1,
                     item.ItemCode,
                     item.ItemName,
-                    item.UnitOfMeasure,
+                    formatUnit(item.UnitOfMeasure, item.ContentSize),
                     item.Quantity
                 ]),
                 emptyText: 'No receipt items recorded.'
@@ -1529,7 +1536,7 @@ function buildReceiptItems(items) {
         row.insertCell().textContent = String(index + 1);
         row.insertCell().textContent = item.ItemCode || '';
         row.insertCell().textContent = item.ItemName || '';
-        row.insertCell().textContent = item.UnitOfMeasure || '';
+        row.insertCell().textContent = formatUnit(item.UnitOfMeasure, item.ContentSize);
 
         const quantityCell = row.insertCell();
 

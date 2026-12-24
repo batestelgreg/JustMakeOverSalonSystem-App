@@ -38,6 +38,8 @@ namespace JustMakeOverSalonApp.Requisition.Repositories
                     ItemName,
                     CategoryID,
                     UnitOfMeasure,
+                    ContentSize,
+                    ExpirationDate,
                     ReorderPoint,
                     UnitPrice,
                     IsActive
@@ -50,6 +52,8 @@ namespace JustMakeOverSalonApp.Requisition.Repositories
                 // Read each row returned by the SQL query.
                 while (reader.Read())
                 {
+                    int contentOrdinal = reader.GetOrdinal("ContentSize");
+                    int expirationOrdinal = reader.GetOrdinal("ExpirationDate");
                     // Transfer the database values into an ItemRecord object.
                     var item = new ItemRecord
                     {
@@ -58,6 +62,8 @@ namespace JustMakeOverSalonApp.Requisition.Repositories
                         ItemName = reader.GetString(reader.GetOrdinal("ItemName")),
                         CategoryID = reader.GetInt32(reader.GetOrdinal("CategoryID")),
                         UnitOfMeasure = reader.GetString(reader.GetOrdinal("UnitOfMeasure")),
+                        ContentSize = reader.IsDBNull(contentOrdinal) ? null : reader.GetString(contentOrdinal),
+                        ExpirationDate = reader.IsDBNull(expirationOrdinal) ? (DateTime?)null : reader.GetDateTime(expirationOrdinal),
                         ReorderPoint = reader.GetInt32(reader.GetOrdinal("ReorderPoint")),
                         UnitPrice = reader.GetDecimal(reader.GetOrdinal("UnitPrice")),
                         IsActive = reader.GetBoolean(reader.GetOrdinal("IsActive"))
@@ -309,6 +315,9 @@ namespace JustMakeOverSalonApp.Requisition.Repositories
                     rd.RequisitionDetailID,
                     rd.ItemID,
                     i.ItemName,
+                    i.UnitOfMeasure,
+                    i.ContentSize,
+                    i.ExpirationDate,
                     rd.QuantityRequested,
                     rd.QuantityApproved,
                     rd.Status AS DetailStatus
@@ -390,6 +399,15 @@ namespace JustMakeOverSalonApp.Requisition.Repositories
                                     reader.GetOrdinal("ItemID")),
                                 ItemName = reader.GetString(
                                     reader.GetOrdinal("ItemName")),
+                                UnitOfMeasure = reader.IsDBNull(reader.GetOrdinal("UnitOfMeasure"))
+                                    ? null
+                                    : reader.GetString(reader.GetOrdinal("UnitOfMeasure")),
+                                ContentSize = reader.IsDBNull(reader.GetOrdinal("ContentSize"))
+                                    ? null
+                                    : reader.GetString(reader.GetOrdinal("ContentSize")),
+                                ExpirationDate = reader.IsDBNull(reader.GetOrdinal("ExpirationDate"))
+                                    ? (DateTime?)null
+                                    : reader.GetDateTime(reader.GetOrdinal("ExpirationDate")),
                                 QuantityRequested = reader.GetInt32(
                                     reader.GetOrdinal("QuantityRequested")),
                                 QuantityApproved = reader.IsDBNull(
@@ -439,6 +457,9 @@ namespace JustMakeOverSalonApp.Requisition.Repositories
                     rd.RequisitionDetailID,
                     rd.ItemID,
                     i.ItemName,
+                    i.UnitOfMeasure,
+                    i.ContentSize,
+                    i.ExpirationDate,
                     rd.QuantityRequested,
                     rd.QuantityApproved,
                     rd.Status AS DetailStatus
@@ -531,6 +552,15 @@ namespace JustMakeOverSalonApp.Requisition.Repositories
                                 ? ""
                                 : reader.GetString(
                                     reader.GetOrdinal("ItemName")),
+                            UnitOfMeasure = reader.IsDBNull(reader.GetOrdinal("UnitOfMeasure"))
+                                ? null
+                                : reader.GetString(reader.GetOrdinal("UnitOfMeasure")),
+                            ContentSize = reader.IsDBNull(reader.GetOrdinal("ContentSize"))
+                                ? null
+                                : reader.GetString(reader.GetOrdinal("ContentSize")),
+                            ExpirationDate = reader.IsDBNull(reader.GetOrdinal("ExpirationDate"))
+                                ? (DateTime?)null
+                                : reader.GetDateTime(reader.GetOrdinal("ExpirationDate")),
                             QuantityRequested = reader.GetInt32(
                                 reader.GetOrdinal("QuantityRequested")),
                             QuantityApproved = reader.IsDBNull(
@@ -579,6 +609,9 @@ namespace JustMakeOverSalonApp.Requisition.Repositories
                     rd.RequisitionDetailID,
                     rd.ItemID,
                     i.ItemName,
+                    i.UnitOfMeasure,
+                    i.ContentSize,
+                    i.ExpirationDate,
                     rd.QuantityRequested,
                     rd.QuantityApproved,
                     rd.Status AS DetailStatus
@@ -670,6 +703,15 @@ namespace JustMakeOverSalonApp.Requisition.Repositories
                                 ? ""
                                 : reader.GetString(
                                     reader.GetOrdinal("ItemName")),
+                            UnitOfMeasure = reader.IsDBNull(reader.GetOrdinal("UnitOfMeasure"))
+                                ? null
+                                : reader.GetString(reader.GetOrdinal("UnitOfMeasure")),
+                            ContentSize = reader.IsDBNull(reader.GetOrdinal("ContentSize"))
+                                ? null
+                                : reader.GetString(reader.GetOrdinal("ContentSize")),
+                            ExpirationDate = reader.IsDBNull(reader.GetOrdinal("ExpirationDate"))
+                                ? (DateTime?)null
+                                : reader.GetDateTime(reader.GetOrdinal("ExpirationDate")),
                             QuantityRequested = reader.GetInt32(
                                 reader.GetOrdinal("QuantityRequested")),
                             QuantityApproved = reader.IsDBNull(

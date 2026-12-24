@@ -13,7 +13,8 @@ import {
     printDocument,
     formatPrintDate
 } from '../../assets/js/components/print-document.js';
-import { formatRF, padDocNumber } from '../../assets/js/components/formatters.js';
+import { paginateTable } from '../../assets/js/components/data-table.js';
+import { formatRF, formatUnit, getExpiryInfo, padDocNumber } from '../../assets/js/components/formatters.js';
 
 // Kani nga helper kay para sa document numbers (RF-0001, etc.).
 const pad = (value) => padDocNumber(value, 4) || '0000';
@@ -375,19 +376,21 @@ function renderItems(root, searchText = '') {
                 <td colspan="5">No matching items found.</td>
             </tr>
         `;
-        applyVisibleRowLimit(
-            tableBody.closest('.available-items-scroll'),
-            HISTORY_VISIBLE_ROWS
-        );
+        paginateTable(tableBody, { pageSize: 10, resetPage: true });
         return;
     }
 
     // Display the filtered items and their Select buttons.
-    tableBody.innerHTML = filteredItems.map(item => `
+    tableBody.innerHTML = filteredItems.map(item => {
+        const expInfo = getExpiryInfo(item.ExpirationDate);
+        const expSub = expInfo.hasDate
+            ? `<div class="u-text-muted" style="font-size:11.5px;">Exp: ${escapeHtml(expInfo.dateText)}</div>`
+            : '';
+        return `
         <tr>
             <td>${escapeHtml(item.ItemCode)}</td>
-            <td>${escapeHtml(item.ItemName)}</td>
-            <td>${escapeHtml(item.UnitOfMeasure)}</td>
+            <td>${escapeHtml(item.ItemName)}${expSub}</td>
+            <td>${escapeHtml(formatUnit(item.UnitOfMeasure, item.ContentSize))}</td>
             <td>${Number(item.UnitPrice).toFixed(2)}</td>
             <td>
                 <button type="button"
@@ -397,13 +400,10 @@ function renderItems(root, searchText = '') {
                 </button>
             </td>
         </tr>
-    `).join('');
+    `;
+    }).join('');
 
-    // Auto-scroll when Available Items exceeds 10 visible rows.
-    applyVisibleRowLimit(
-        tableBody.closest('.available-items-scroll'),
-        HISTORY_VISIBLE_ROWS
-    );
+    paginateTable(tableBody, { pageSize: 10, resetPage: Boolean(searchText) });
 
     // Get all Select buttons from the available items table.
     const selectButtons = tableBody.querySelectorAll('.select-item-btn');
@@ -474,6 +474,7 @@ function renderSelectedItems(root) {
                 <td colspan="4">No items selected yet.</td>
             </tr>
         `;
+        paginateTable(tableBody, { pageSize: 10, resetPage: true });
         return;
     }
 
@@ -481,7 +482,7 @@ function renderSelectedItems(root) {
     tableBody.innerHTML = selectedItems.map(item => `
         <tr>
             <td>${escapeHtml(item.ItemName)}</td>
-            <td>${escapeHtml(item.UnitOfMeasure)}</td>
+            <td>${escapeHtml(formatUnit(item.UnitOfMeasure, item.ContentSize))}</td>
             <td>
                 <input type="number"
                        class="form-field__input selected-quantity"
@@ -499,6 +500,8 @@ function renderSelectedItems(root) {
             </td>
         </tr>
     `).join('');
+
+    paginateTable(tableBody, { pageSize: 10 });
 
     // Get all quantity input fields from the selected items table.
     const quantityInputs = tableBody.querySelectorAll('.selected-quantity');
@@ -604,6 +607,7 @@ function renderPendingRequisitions(root) {
                 <td colspan="7">No pending requisitions found.</td>
             </tr>
         `;
+        paginateTable(tableBody, { pageSize: 10, resetPage: true });
         return;
     }
 
@@ -629,9 +633,10 @@ function renderPendingRequisitions(root) {
             : 'Invalid Date';
 
         // Display the requested items and quantities.
-        const requestedItems = requisition.Items.map(item =>
-            escapeHtml(item.ItemName) + ' (Qty: ' + Number(item.QuantityRequested) + ')'
-        ).join('<br>');
+        const requestedItems = requisition.Items.map(item => {
+            const unitTxt = item.UnitOfMeasure ? ' ' + formatUnit(item.UnitOfMeasure, item.ContentSize) : '';
+            return escapeHtml(item.ItemName) + ' (Qty: ' + Number(item.QuantityRequested) + escapeHtml(unitTxt) + ')';
+        }).join('<br>');
 
         return `
             <tr data-requisition-id="${Number(requisition.RequisitionID)}">
@@ -685,6 +690,8 @@ function renderPendingRequisitions(root) {
             openRejectionModal(root, requisitionID);
         });
     });
+
+    paginateTable(tableBody, { pageSize: 10 });
 }
 
 // FUNCTION: approveRequisition
@@ -983,6 +990,7 @@ function renderRequisitionHistory(root) {
                 <td colspan="7">No requisition history found.</td>
             </tr>
         `;
+        paginateTable(tableBody, { pageSize: 10, resetPage: true });
         return;
     }
 
@@ -991,9 +999,10 @@ function renderRequisitionHistory(root) {
         const requisitionId = Number(requisition.RequisitionID);
 
         // Get the item names and requested quantities for this requisition.
-        const items = requisition.Items.map(item =>
-            `${escapeHtml(item.ItemName)} (Qty: ${Number(item.QuantityRequested)})`
-        ).join('<br>');
+        const items = requisition.Items.map(item => {
+            const unitTxt = item.UnitOfMeasure ? ' ' + formatUnit(item.UnitOfMeasure, item.ContentSize) : '';
+            return `${escapeHtml(item.ItemName)} (Qty: ${Number(item.QuantityRequested)}${escapeHtml(unitTxt)})`;
+        }).join('<br>');
 
         // Convert the request date into a JavaScript Date object.
         const requestDateValue = parseRequisitionDate(
@@ -1131,11 +1140,12 @@ function renderRequisitionHistory(root) {
         });
     });
 
-    // Kani nga call kay para 10 ra ka rows ang visible sa history table;
-    // kung molapas, ang wrapper ra ang mo-scroll vertically.
-    applyVisibleRowLimit(
-        tableBody.closest('.requisition-history-scroll'),
-        HISTORY_VISIBLE_ROWS);
+    const historyScroll = tableBody.closest('.requisition-history-scroll');
+    if (historyScroll) {
+        historyScroll.style.maxHeight = '';
+        historyScroll.style.overflowY = '';
+    }
+    paginateTable(tableBody, { pageSize: 10 });
 }
 
 
@@ -1364,6 +1374,7 @@ function renderAllRequisitionHistory(root, requisitions) {
                 <td colspan="10">No approved or rejected requisitions found.</td>
             </tr>
         `;
+        paginateTable(tableBody, { pageSize: 10, resetPage: true });
         return;
     }
 
@@ -1372,9 +1383,10 @@ function renderAllRequisitionHistory(root, requisitions) {
         const requisitionId = Number(requisition.RequisitionID);
 
         // Get the requested item names and quantities.
-        const items = requisition.Items.map(item =>
-            `${escapeHtml(item.ItemName)} (Requested: ${Number(item.QuantityRequested)}, Approved: ${escapeHtml(item.QuantityApproved ?? '-')})`
-        ).join('<br>');
+        const items = requisition.Items.map(item => {
+            const unitTxt = item.UnitOfMeasure ? ' ' + formatUnit(item.UnitOfMeasure, item.ContentSize) : '';
+            return `${escapeHtml(item.ItemName)} (Requested: ${Number(item.QuantityRequested)}${escapeHtml(unitTxt)}, Approved: ${escapeHtml(item.QuantityApproved ?? '-')})`;
+        }).join('<br>');
 
         // Convert the request date.
         const requestDateValue = parseRequisitionDate(
@@ -1432,6 +1444,8 @@ function renderAllRequisitionHistory(root, requisitions) {
             printRequisitionForm(root, Number(button.dataset.requisitionId));
         });
     });
+
+    paginateTable(tableBody, { pageSize: 10, resetPage: true });
 }
 
 
@@ -1565,7 +1579,7 @@ function buildRequisitionFormDocument(header, items, signatures = []) {
                     index + 1,
                     item.ItemCode,
                     item.ItemName,
-                    item.UnitOfMeasure,
+                    item.UnitDisplay || formatUnit(item.UnitOfMeasure, item.ContentSize),
                     item.QuantityRequested,
                     item.QuantityApproved,
                     item.DetailStatus

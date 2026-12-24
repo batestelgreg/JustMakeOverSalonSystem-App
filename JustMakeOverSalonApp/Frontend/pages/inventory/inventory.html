@@ -25,6 +25,7 @@
                         <th>Item</th>
                         <th>Category</th>
                         <th>Unit</th>
+                        <th>Expiration</th>
                         <th>On Hand</th>
                         <th>Reserved</th>
                         <th>Available</th>
@@ -34,7 +35,7 @@
                     </tr>
                 </thead>
                 <tbody id="itemsTableBody">
-                    <tr><td colspan="10" class="data-table__empty">Loading items&hellip;</td></tr>
+                    <tr><td colspan="11" class="data-table__empty">Loading items&hellip;</td></tr>
                 </tbody>
             </table>
         </div>
@@ -54,13 +55,22 @@
         <div class="inventory-toolbar inventory-toolbar--split u-mt-4">
             <input type="search" id="reqSearch" class="form-field__input inventory-toolbar__search"
                    placeholder="Search RF code, requestor, or item&hellip;" autocomplete="off">
-            <select id="reqStatusFilter" class="form-field__input inventory-toolbar__filter" aria-label="Filter requisitions by status">
-                <option value="all">All statuses</option>
-                <option value="active">Approved &amp; In Progress</option>
-                <option value="Pending">Pending Approval</option>
-                <option value="Fulfilled">Fulfilled</option>
-                <option value="closed">Rejected / Cancelled</option>
-            </select>
+            <div class="inventory-toolbar__controls">
+                <select id="reqSort" class="form-field__input inventory-toolbar__filter" aria-label="Sort requisitions">
+                    <option value="newest">Sort: Newest First</option>
+                    <option value="oldest">Sort: Oldest First</option>
+                    <option value="required_soon">Sort: Required Date</option>
+                </select>
+                <select id="reqStatusFilter" class="form-field__input inventory-toolbar__filter" aria-label="Filter requisitions by status">
+                    <option value="all">All statuses</option>
+                    <option value="active">Approved &amp; In Progress</option>
+                    <option value="ready">Ready to Deliver</option>
+                    <option value="awaiting">Awaiting Stock</option>
+                    <option value="Pending">Pending Approval</option>
+                    <option value="Fulfilled">Fulfilled</option>
+                    <option value="closed">Rejected / Cancelled</option>
+                </select>
+            </div>
         </div>
         <div class="data-table">
             <table id="inventoryRequisitionsTable">
@@ -170,15 +180,29 @@
                     <div class="form-field">
                         <label class="form-field__label" for="txtItemName">Item name</label>
                         <input type="text" id="txtItemName" class="form-field__input" maxlength="200" autocomplete="off">
+                        <span class="form-field__hint">Use the product name only (put volume or size in Content / Size below).</span>
                         <span class="form-field__error" id="errorItemName"></span>
                     </div>
                     <div class="form-field">
                         <label class="form-field__label" for="selItemCategory">Category</label>
                         <select id="selItemCategory" class="form-field__input"></select>
                     </div>
+                    <div class="u-grid-2">
+                        <div class="form-field">
+                            <label class="form-field__label" for="selItemUom">Unit of measure</label>
+                            <select id="selItemUom" class="form-field__input"></select>
+                        </div>
+                        <div class="form-field">
+                            <label class="form-field__label" for="txtItemContentSize">Content / size <span class="u-text-muted">(optional)</span></label>
+                            <input type="text" id="txtItemContentSize" class="form-field__input" maxlength="40"
+                                   placeholder="e.g., 500 ml, 100 g, 1 pair" autocomplete="off">
+                            <span class="form-field__hint">Volume, weight, or pack content per unit.</span>
+                        </div>
+                    </div>
                     <div class="form-field">
-                        <label class="form-field__label" for="selItemUom">Unit of measure</label>
-                        <select id="selItemUom" class="form-field__input"></select>
+                        <label class="form-field__label" for="txtItemExpirationDate">Expiration date <span class="u-text-muted">(optional)</span></label>
+                        <input type="date" id="txtItemExpirationDate" class="form-field__input">
+                        <span class="form-field__hint">Leave blank for tools, equipment, or non-expiring items.</span>
                     </div>
                     <div class="u-grid-2">
                         <div class="form-field">

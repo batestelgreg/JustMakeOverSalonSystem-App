@@ -8,6 +8,7 @@ import { invoke } from '../../assets/js/core/bridge.js';
 import { showToast } from '../../assets/js/components/toast.js';
 import { updateNotificationBadge } from '../../assets/js/components/header.js';
 import { navigateToNotification } from '../../assets/js/core/notification-nav.js';
+import { paginateTable } from '../../assets/js/components/data-table.js';
 
 let notificationsData = [];
 let refreshHandler = null;
@@ -59,6 +60,7 @@ function renderNotificationsTable(root) {
     if (notificationsData.length === 0) {
         body.innerHTML = '<tr><td colspan="5" class="data-table__empty">' +
             'No notifications yet. Alerts about your requests will appear here.</td></tr>';
+        paginateTable(root.querySelector('#notificationsTable'), { pageSize: 10, resetPage: true });
         return;
     }
 
@@ -139,6 +141,8 @@ function renderNotificationsTable(root) {
 
         body.appendChild(row);
     });
+
+    paginateTable(root.querySelector('#notificationsTable'), { pageSize: 10 });
 }
 
 /**

@@ -8,6 +8,7 @@ import { invoke } from '../../assets/js/core/bridge.js';
 import { hasPermission } from '../../assets/js/core/state.js';
 import { publish, AppEvents } from '../../assets/js/core/events.js';
 import { showToast } from '../../assets/js/components/toast.js';
+import { paginateTable } from '../../assets/js/components/data-table.js';
 
 let categoriesData = [];
 let uoMsData = [];
@@ -120,6 +121,7 @@ function renderCategoriesTable(root) {
 
     if (categoriesData.length === 0) {
         body.innerHTML = '<tr><td colspan="4" class="data-table__empty">No categories yet.</td></tr>';
+        paginateTable(root.querySelector('#categoriesTable'), { pageSize: 10, resetPage: true });
         return;
     }
 
@@ -160,6 +162,8 @@ function renderCategoriesTable(root) {
 
         body.appendChild(row);
     });
+
+    paginateTable(root.querySelector('#categoriesTable'), { pageSize: 10 });
 }
 
 /**
@@ -196,6 +200,7 @@ function renderUoMsTable(root) {
 
     if (uoMsData.length === 0) {
         body.innerHTML = '<tr><td colspan="4" class="data-table__empty">No units yet.</td></tr>';
+        paginateTable(root.querySelector('#uomsTable'), { pageSize: 10, resetPage: true });
         return;
     }
 
@@ -236,6 +241,8 @@ function renderUoMsTable(root) {
 
         body.appendChild(row);
     });
+
+    paginateTable(root.querySelector('#uomsTable'), { pageSize: 10 });
 }
 
 /**

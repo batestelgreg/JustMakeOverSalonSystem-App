@@ -8,7 +8,15 @@ import { hasPermission } from '../../assets/js/core/state.js';
 import { publish, AppEvents } from '../../assets/js/core/events.js';
 import { showToast } from '../../assets/js/components/toast.js';
 import { highlightTargetRow } from '../../assets/js/core/notification-nav.js';
-import { formatRF, padDocNumber } from '../../assets/js/components/formatters.js';
+import { paginateTable } from '../../assets/js/components/data-table.js';
+import {
+    formatRF,
+    formatUnit,
+    getExpiryInfo,
+    parseAppDate,
+    toDateInputValue,
+    padDocNumber
+} from '../../assets/js/components/formatters.js';
 import {
     openSignatureDialog,
     findStageSignature,
@@ -32,6 +40,7 @@ let requisitionsData = [];
 let searchHandler = null;
 let reqSearchHandler = null;
 let reqStatusHandler = null;
+let reqSortHandler = null;
 let refreshHandler = null;
 let modalTargetItem = null;
 
@@ -44,13 +53,15 @@ export async function init(root, params = {}) {
 
     root.querySelector('#btnOpenAddItem')?.addEventListener('click', () => openItemModal(root, null));
 
-    searchHandler = () => renderItemsTable(root);
+    searchHandler = () => renderItemsTable(root, true);
     root.querySelector('#itemSearch')?.addEventListener('input', searchHandler);
 
-    reqSearchHandler = () => renderRequisitionsTable(root);
-    reqStatusHandler = () => renderRequisitionsTable(root);
+    reqSearchHandler = () => renderRequisitionsTable(root, true);
+    reqStatusHandler = () => renderRequisitionsTable(root, true);
+    reqSortHandler = () => renderRequisitionsTable(root, true);
     root.querySelector('#reqSearch')?.addEventListener('input', reqSearchHandler);
     root.querySelector('#reqStatusFilter')?.addEventListener('change', reqStatusHandler);
+    root.querySelector('#reqSort')?.addEventListener('change', reqSortHandler);
 
     refreshHandler = () => reloadAll(root);
     root.querySelector('#btnRefreshInventory')?.addEventListener('click', refreshHandler);
@@ -116,8 +127,9 @@ async function reloadAll(root) {
         showToast('error', error.message);
         const body = root.querySelector('#itemsTableBody');
         if (body) {
-            body.innerHTML = '<tr><td colspan="10" class="data-table__empty">' +
+            body.innerHTML = '<tr><td colspan="11" class="data-table__empty">' +
                 'The inventory items could not be loaded.</td></tr>';
+            paginateTable(root.querySelector('#itemsTable'));
         }
     }
 }
@@ -139,8 +151,9 @@ function applyPermissionGating(root) {
 /**
  * Kani nga render kay nagdala sa items table nga may search filter.
  */
-function renderItemsTable(root) {
+function renderItemsTable(root, resetPage = false) {
     const body = root.querySelector('#itemsTableBody');
+    const tableEl = root.querySelector('#itemsTable');
     if (!body) {
         return;
     }
@@ -151,10 +164,13 @@ function renderItemsTable(root) {
         || (item.ItemCode || '').toLowerCase().includes(searchTerm)
         || (item.ItemName || '').toLowerCase().includes(searchTerm)
         || (item.CategoryName || '').toLowerCase().includes(searchTerm)
+        || (item.UnitOfMeasure || '').toLowerCase().includes(searchTerm)
+        || (item.ContentSize || '').toLowerCase().includes(searchTerm)
     );
 
     if (filtered.length === 0) {
-        body.innerHTML = '<tr><td colspan="10" class="data-table__empty">No items found.</td></tr>';
+        body.innerHTML = '<tr><td colspan="11" class="data-table__empty">No items found.</td></tr>';
+        paginateTable(tableEl, { pageSize: 10, resetPage: true });
         return;
     }
 
@@ -176,13 +192,35 @@ function renderItemsTable(root) {
             item.ItemCode,
             item.ItemName,
             item.CategoryName,
-            item.UnitOfMeasure,
+            formatUnit(item.UnitOfMeasure, item.ContentSize)
+        ];
+        cells.forEach((value) => {
+            const cell = document.createElement('td');
+            cell.textContent = value;
+            row.appendChild(cell);
+        });
+
+        const expiryCell = document.createElement('td');
+        const expiryInfo = getExpiryInfo(item.ExpirationDate);
+        if (expiryInfo.hasDate) {
+            const expBadge = document.createElement('span');
+            expBadge.className = 'status-badge ' + expiryInfo.statusClass;
+            expBadge.textContent = expiryInfo.label;
+            expiryCell.appendChild(expBadge);
+        } else {
+            const expMuted = document.createElement('span');
+            expMuted.className = 'u-text-muted';
+            expMuted.textContent = 'N/A';
+            expiryCell.appendChild(expMuted);
+        }
+        row.appendChild(expiryCell);
+
+        [
             String(item.QuantityOnHand),
             String(item.QuantityReserved),
             String(item.QuantityAvailable),
             String(item.ReorderPoint)
-        ];
-        cells.forEach((value) => {
+        ].forEach((value) => {
             const cell = document.createElement('td');
             cell.textContent = value;
             row.appendChild(cell);
@@ -255,6 +293,8 @@ function renderItemsTable(root) {
         row.appendChild(actionsCell);
         body.appendChild(row);
     });
+
+    paginateTable(tableEl, { pageSize: 10, resetPage });
 }
 
 /**
@@ -270,8 +310,9 @@ function buildAction(label, onClick, variant) {
     return button;
 }
 
-function renderRequisitionsTable(root) {
+function renderRequisitionsTable(root, resetPage = false) {
     const body = root.querySelector('#inventoryRequisitionsTableBody');
+    const tableEl = root.querySelector('#inventoryRequisitionsTable');
     const summaryBadge = root.querySelector('#reqVisibilitySummary');
     if (!body) {
         return;
@@ -279,10 +320,15 @@ function renderRequisitionsTable(root) {
 
     const searchTerm = (root.querySelector('#reqSearch')?.value || '').trim().toLowerCase();
     const statusFilter = root.querySelector('#reqStatusFilter')?.value || 'all';
+    const sortMode = root.querySelector('#reqSort')?.value || 'newest';
 
     const filtered = requisitionsData.filter((req) => {
         if (statusFilter === 'active') {
             if (req.Status !== 'Approved') return false;
+        } else if (statusFilter === 'ready') {
+            if (req.Status !== 'Approved' || Number(req.TotalReserved || 0) <= 0) return false;
+        } else if (statusFilter === 'awaiting') {
+            if (req.Status !== 'Approved' || Number(req.TotalShortage || 0) <= 0) return false;
         } else if (statusFilter === 'closed') {
             if (!['Rejected', 'Cancelled'].includes(req.Status)) return false;
         } else if (statusFilter !== 'all') {
@@ -292,11 +338,30 @@ function renderRequisitionsTable(root) {
         if (!searchTerm) return true;
 
         const rfCode = (req.RFCode || formatRF(req.RequisitionID)).toLowerCase();
-        const itemText = (req.Items || []).map((it) => `${it.ItemName} ${it.ItemCode}`).join(' ').toLowerCase();
+        const itemText = (req.Items || []).map((it) => `${it.ItemName} ${it.ItemCode} ${it.ContentSize || ''}`).join(' ').toLowerCase();
         return rfCode.includes(searchTerm)
             || (req.RequestorName || '').toLowerCase().includes(searchTerm)
             || (req.FulfillmentState || '').toLowerCase().includes(searchTerm)
             || itemText.includes(searchTerm);
+    });
+
+    filtered.sort((a, b) => {
+        const reqDateA = parseAppDate(a.RequestDate)?.getTime() || 0;
+        const reqDateB = parseAppDate(b.RequestDate)?.getTime() || 0;
+        const needDateA = parseAppDate(a.RequiredDate)?.getTime() || Number.MAX_SAFE_INTEGER;
+        const needDateB = parseAppDate(b.RequiredDate)?.getTime() || Number.MAX_SAFE_INTEGER;
+
+        if (sortMode === 'oldest') {
+            if (reqDateA !== reqDateB) return reqDateA - reqDateB;
+            return Number(a.RequisitionID || 0) - Number(b.RequisitionID || 0);
+        }
+        if (sortMode === 'required_soon') {
+            if (needDateA !== needDateB) return needDateA - needDateB;
+            return Number(b.RequisitionID || 0) - Number(a.RequisitionID || 0);
+        }
+        // Default: newest first
+        if (reqDateB !== reqDateA) return reqDateB - reqDateA;
+        return Number(b.RequisitionID || 0) - Number(a.RequisitionID || 0);
     });
 
     if (summaryBadge) {
@@ -307,6 +372,7 @@ function renderRequisitionsTable(root) {
 
     if (filtered.length === 0) {
         body.innerHTML = '<tr><td colspan="6" class="data-table__empty">No matching requisitions found.</td></tr>';
+        paginateTable(tableEl, { pageSize: 10, resetPage: true });
         return;
     }
 
@@ -346,7 +412,8 @@ function renderRequisitionsTable(root) {
                 box.className = 'inventory-req-item';
 
                 const lineTitle = document.createElement('div');
-                lineTitle.textContent = `${item.ItemName} (${item.ItemCode}) \u2014 Req: ${item.QuantityRequested}`;
+                const unitLabel = formatUnit(item.UnitOfMeasure, item.ContentSize);
+                lineTitle.textContent = `${item.ItemName} (${item.ItemCode}) \u2014 ${item.QuantityRequested} ${unitLabel}`;
                 box.appendChild(lineTitle);
 
                 const parts = [];
@@ -406,6 +473,8 @@ function renderRequisitionsTable(root) {
 
         body.appendChild(row);
     });
+
+    paginateTable(tableEl, { pageSize: 10, resetPage });
 }
 
 /**
@@ -413,12 +482,14 @@ function renderRequisitionsTable(root) {
  */
 function renderReservationsTable(root) {
     const body = root.querySelector('#reservationsTableBody');
+    const tableEl = root.querySelector('#reservationsTable');
     if (!body) {
         return;
     }
 
     if (reservationsData.length === 0) {
         body.innerHTML = '<tr><td colspan="7" class="data-table__empty">No active reservations.</td></tr>';
+        paginateTable(tableEl, { pageSize: 10, resetPage: true });
         return;
     }
 
@@ -434,6 +505,8 @@ function renderReservationsTable(root) {
             });
         body.appendChild(row);
     });
+
+    paginateTable(tableEl, { pageSize: 10 });
 }
 
 /**
@@ -441,12 +514,14 @@ function renderReservationsTable(root) {
  */
 function renderRepFsTable(root) {
     const body = root.querySelector('#repfsTableBody');
+    const tableEl = root.querySelector('#repfsTable');
     if (!body) {
         return;
     }
 
     if (repFsData.length === 0) {
         body.innerHTML = '<tr><td colspan="7" class="data-table__empty">No replenishment requests.</td></tr>';
+        paginateTable(tableEl, { pageSize: 10, resetPage: true });
         return;
     }
 
@@ -493,6 +568,8 @@ function renderRepFsTable(root) {
 
         body.appendChild(row);
     });
+
+    paginateTable(tableEl, { pageSize: 10 });
 }
 
 // Kani nga function kay nag-print sa real Stock Card on-demand.
@@ -553,7 +630,11 @@ function buildStockCard(header, movements, signatures = []) {
             },
             {
                 label: 'Unit',
-                value: header.UnitOfMeasure
+                value: header.UnitDisplay || formatUnit(header.UnitOfMeasure, header.ContentSize)
+            },
+            {
+                label: 'Expiration date',
+                value: header.ExpirationDate ? formatPrintDate(header.ExpirationDate) : 'N/A'
             },
             {
                 label: 'Reorder point',
@@ -703,7 +784,11 @@ function buildReplenishmentRequest(request) {
             },
             {
                 label: 'Unit',
-                value: request.UnitOfMeasure
+                value: request.UnitDisplay || formatUnit(request.UnitOfMeasure, request.ContentSize)
+            },
+            {
+                label: 'Expiration date',
+                value: request.ExpirationDate ? formatPrintDate(request.ExpirationDate) : 'N/A'
             },
             {
                 label: 'Origin requisition',
@@ -765,7 +850,7 @@ function buildReplenishmentRequest(request) {
                     1,
                     request.ItemCode,
                     request.ItemName,
-                    request.UnitOfMeasure,
+                    request.UnitDisplay || formatUnit(request.UnitOfMeasure, request.ContentSize),
                     request.QuantityNeeded,
                     request.QuantityReceived,
                     request.RemainingQuantity
@@ -817,12 +902,14 @@ function buildReplenishmentRequest(request) {
  */
 function renderLogsTable(root) {
     const body = root.querySelector('#logsTableBody');
+    const tableEl = root.querySelector('#logsTable');
     if (!body) {
         return;
     }
 
     if (logsData.length === 0) {
         body.innerHTML = '<tr><td colspan="9" class="data-table__empty">No stock movements recorded.</td></tr>';
+        paginateTable(tableEl, { pageSize: 10, resetPage: true });
         return;
     }
 
@@ -850,6 +937,8 @@ function renderLogsTable(root) {
         });
         body.appendChild(row);
     });
+
+    paginateTable(tableEl, { pageSize: 10 });
 }
 
 /**
@@ -947,6 +1036,8 @@ async function openItemModal(root, item) {
 
     root.querySelector('#editItemID').value = isEdit ? item.ItemID : '';
     root.querySelector('#txtItemName').value = isEdit ? item.ItemName : '';
+    root.querySelector('#txtItemContentSize').value = isEdit ? (item.ContentSize || '') : '';
+    root.querySelector('#txtItemExpirationDate').value = isEdit ? toDateInputValue(item.ExpirationDate) : '';
     root.querySelector('#txtReorderPoint').value = isEdit ? item.ReorderPoint : 0;
     root.querySelector('#txtUnitPrice').value = isEdit ? item.UnitPrice : 0;
     root.querySelector('#fieldInitialQuantity').classList.toggle('u-hidden', isEdit);
@@ -1052,6 +1143,8 @@ function wireItemForm(root) {
             itemName,
             categoryID: root.querySelector('#selItemCategory').value,
             unitOfMeasure,
+            contentSize: root.querySelector('#txtItemContentSize').value.trim(),
+            expirationDate: root.querySelector('#txtItemExpirationDate').value || '',
             reorderPoint: root.querySelector('#txtReorderPoint').value || '0',
             unitPrice: root.querySelector('#txtUnitPrice').value || '0'
         };
@@ -1223,6 +1316,7 @@ export function destroy() {
     searchHandler = null;
     reqSearchHandler = null;
     reqStatusHandler = null;
+    reqSortHandler = null;
     refreshHandler = null;
     modalTargetItem = null;
 }

@@ -70,6 +70,12 @@ namespace JustMakeOverSalonApp.Requisition.Models
 
         // Name sa requested item para dali ma-display sa frontend.
         public string ItemName { get; set; }
+
+        public string UnitOfMeasure { get; set; }
+
+        public string ContentSize { get; set; }
+
+        public DateTime? ExpirationDate { get; set; }
     }
 
     // This model represents an item retrieved from the ITEMS table.
@@ -90,6 +96,12 @@ namespace JustMakeOverSalonApp.Requisition.Models
 
         // Unit used to measure the item, like pieces, boxes, or pairs.
         public string UnitOfMeasure { get; set; }
+
+        // Optional unit content / size (e.g., 500 ml, 100 g).
+        public string ContentSize { get; set; }
+
+        // Optional item expiration date.
+        public DateTime? ExpirationDate { get; set; }
 
         // Minimum stock level nga gi-set for this item.
         public int ReorderPoint { get; set; }

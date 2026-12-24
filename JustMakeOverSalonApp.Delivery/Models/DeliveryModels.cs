@@ -68,6 +68,8 @@ namespace JustMakeOverSalonApp.Delivery.Models
         public string ItemCode { get; set; }
         public string ItemName { get; set; }
         public string UnitOfMeasure { get; set; }
+        public string ContentSize { get; set; }
+        public DateTime? ExpirationDate { get; set; }
         public int Quantity { get; set; }
     }
 

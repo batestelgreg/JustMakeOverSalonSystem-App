@@ -122,7 +122,9 @@ namespace JustMakeOverSalonApp.Inventory.Operations
                 context.GetValueAsString(payload, "unitOfMeasure"),
                 context.GetValueAsInt(payload, "reorderPoint"),
                 ParseDecimal(context.GetValueAsString(payload, "unitPrice")),
-                context.GetValueAsInt(payload, "initialQuantity"));
+                context.GetValueAsInt(payload, "initialQuantity"),
+                context.GetValueAsString(payload, "contentSize"),
+                ParseStrictOptionalDate(context.GetValueAsString(payload, "expirationDate")));
 
             if (created != null && created.ItemID > 0)
             {
@@ -150,7 +152,9 @@ namespace JustMakeOverSalonApp.Inventory.Operations
                 context.GetValueAsString(payload, "unitOfMeasure"),
                 context.GetValueAsInt(payload, "reorderPoint"),
                 ParseDecimal(context.GetValueAsString(payload, "unitPrice")),
-                context.GetValueAsString(payload, "isActive") == "true");
+                context.GetValueAsString(payload, "isActive") == "true",
+                context.GetValueAsString(payload, "contentSize"),
+                ParseStrictOptionalDate(context.GetValueAsString(payload, "expirationDate")));
             context.SendResponse(requestID, true, null, null);
         }
 
@@ -322,6 +326,27 @@ namespace JustMakeOverSalonApp.Inventory.Operations
         private static DateTime? ParseNullableDate(string raw)
         {
             return DateTime.TryParse(raw, out var parsed) ? parsed : (DateTime?)null;
+        }
+
+        private static DateTime? ParseStrictOptionalDate(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return null;
+            }
+
+            if (DateTime.TryParseExact(
+                    raw.Trim(),
+                    "yyyy-MM-dd",
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None,
+                    out var parsed))
+            {
+                return parsed.Date;
+            }
+
+            throw new JustMakeOverSalonApp.Core.Validation.BusinessException(
+                "Please enter a valid expiration date (YYYY-MM-DD).");
         }
 
         private static bool ParseBool(string raw)

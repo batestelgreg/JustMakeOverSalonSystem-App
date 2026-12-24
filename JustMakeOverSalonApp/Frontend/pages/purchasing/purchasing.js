@@ -1,7 +1,8 @@
 ﻿import { invoke } from '../../assets/js/core/bridge.js';
 import { highlightTargetRow } from '../../assets/js/core/notification-nav.js';
 import { updateNotificationBadge } from '../../assets/js/components/header.js';
-import { formatRF, formatPO, padDocNumber } from '../../assets/js/components/formatters.js';
+import { paginateTable } from '../../assets/js/components/data-table.js';
+import { formatRF, formatPO, formatUnit, padDocNumber } from '../../assets/js/components/formatters.js';
 import {
     openSignatureDialog,
     findStageSignature,
@@ -575,38 +576,7 @@ function table(view, selector, headings, rows, build) {
     wrapper.appendChild(grid);
     host.appendChild(wrapper);
 
-    if (rows.length > 10) {
-        // Include the header and the first ten actual data rows.
-        const measure = () => {
-            if (view.closed || !wrapper.isConnected) {
-                return;
-            }
-
-            const limit =
-                body.rows[9].getBoundingClientRect().bottom
-                - grid.getBoundingClientRect().top;
-
-            wrapper.style.maxHeight =
-                Math.ceil(limit + 2) + 'px';
-
-            wrapper.classList.add(
-                'purchasing-table-scroll'
-            );
-        };
-
-        measure();
-
-        if (typeof ResizeObserver !== 'undefined') {
-            const observer = new ResizeObserver(measure);
-
-            observer.observe(grid);
-
-            view.tableObservers.set(
-                selector,
-                observer
-            );
-        }
-    }
+    paginateTable(grid, { pageSize: 10 });
 }
 
 function buttons(items) {
@@ -834,7 +804,7 @@ function render(view) {
         (r) => [
             r.RepFID,
             r.ItemName,
-            r.QuantityNeeded,
+            `${r.QuantityNeeded} ${formatUnit(r.UnitOfMeasure, r.ContentSize)}`,
 
             r.OriginRequisitionID
                 ? formatRF(r.OriginRequisitionID)
@@ -856,7 +826,7 @@ function render(view) {
             r.PRID,
             r.RepFID,
             r.ItemName,
-            r.QuantityNeeded,
+            `${r.QuantityNeeded} ${formatUnit(r.UnitOfMeasure, r.ContentSize)}`,
             statusBadge(r.Status),
             lastPoResult(rejectedPoByPr, r),
 
@@ -929,7 +899,7 @@ function render(view) {
             r.POID,
             r.PRID,
             r.SupplierName + ' / ' + r.ItemName,
-            r.QuantityOrdered,
+            `${r.QuantityOrdered} ${formatUnit(r.UnitOfMeasure, r.ContentSize)}`,
             money(r.TotalAmount),
             statusBadge(r.Status),
             emailStatusCell(r),
@@ -1895,7 +1865,7 @@ function buildPurchaseOrderDocument(order) {
                     1,
                     order.ItemCode,
                     order.ItemName,
-                    order.UnitOfMeasure,
+                    order.UnitDisplay || formatUnit(order.UnitOfMeasure, order.ContentSize),
                     order.QuantityOrdered,
                     formatPrintMoney(order.UnitPrice),
                     formatPrintMoney(order.TotalAmount)

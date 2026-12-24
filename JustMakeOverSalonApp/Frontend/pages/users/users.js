@@ -5,6 +5,7 @@
 import { invoke } from '../../assets/js/core/bridge.js';
 import { hasPermission } from '../../assets/js/core/state.js';
 import { showToast } from '../../assets/js/components/toast.js';
+import { paginateTable } from '../../assets/js/components/data-table.js';
 
 let usersData = [];
 let rolesData = [];
@@ -129,6 +130,7 @@ function renderUsersTable(root) {
         body.innerHTML =
             '<tr><td colspan="8" class="data-table__empty">' +
             'No user accounts found.</td></tr>';
+        paginateTable(root.querySelector('#usersTable'), { pageSize: 10, resetPage: true });
         return;
     }
 
@@ -137,6 +139,8 @@ function renderUsersTable(root) {
     filtered.forEach((user) => {
         body.appendChild(buildUserRow(root, user));
     });
+
+    paginateTable(root.querySelector('#usersTable'), { pageSize: 10, resetPage: Boolean(searchTerm) });
 }
 
 /**
@@ -342,6 +346,7 @@ function renderRolesTable(root) {
         body.innerHTML =
             '<tr><td colspan="6" class="data-table__empty">' +
             'No roles found.</td></tr>';
+        paginateTable(root.querySelector('#rolesTable'), { pageSize: 10, resetPage: true });
         return;
     }
 
@@ -392,6 +397,8 @@ function renderRolesTable(root) {
         row.appendChild(actionsCell);
         body.appendChild(row);
     });
+
+    paginateTable(root.querySelector('#rolesTable'), { pageSize: 10 });
 }
 
 /**
