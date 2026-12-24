@@ -1,6 +1,7 @@
 ﻿import { invoke } from '../../assets/js/core/bridge.js';
 import { highlightTargetRow } from '../../assets/js/core/notification-nav.js';
 import { updateNotificationBadge } from '../../assets/js/components/header.js';
+import { formatRF, formatPO, padDocNumber } from '../../assets/js/components/formatters.js';
 import {
     openSignatureDialog,
     findStageSignature,
@@ -15,7 +16,7 @@ import {
 let current = null;
 
 // Kani nga helper kay para sa document numbers (PO-0001, RF-0001, etc.).
-const pad = (value) => String(value || 0).padStart(4, '0');
+const pad = (value) => padDocNumber(value, 4) || '0000';
 
 const money = (value) => Number(value || 0).toLocaleString('en-PH', {
     style: 'currency',
@@ -50,8 +51,6 @@ export async function init(root, params = {}) {
                 .elements.price.value = '';
 
             renderQuotations(view);
-        } else if (event.target.id === 'receiptPO') {
-            updateReceiptHint(view);
         }
     };
 
@@ -197,7 +196,7 @@ function lastPoResult(rejectedPoByPr, pr) {
     }
 
     return rejected.DecisionReason
-        || ('PO #' + rejected.POID + ' rejected');
+        || (formatPO(rejected.POID) + ' rejected');
 }
 
 function createPOBlockReason(view, prID) {
@@ -329,12 +328,6 @@ function applyPermissions(view) {
         ? 'Save at least two supplier quotations to compare. '
         + 'One active supplier is recommended automatically.'
         : 'Compare supplier quotations and recommend a supplier.';
-
-    find(view, '#receiptForm')
-        .querySelectorAll('input, select, textarea, button')
-        .forEach((control) => {
-            control.disabled = !p.CanManage;
-        });
 }
 
 async function refresh(view, success = '') {
@@ -626,7 +619,7 @@ function buttons(items) {
             return 'btn--primary';
         }
         if (action === 'SendPO' || action === 'SendFollowup'
-            || action === 'PrintPO' || action === 'PrintReturnSlip') {
+            || action === 'PrintPO') {
             return 'btn--secondary';
         }
         if (action === 'RejectPO' || action === 'RemovePR' || action === 'RemoveQuotation') {
@@ -844,7 +837,7 @@ function render(view) {
             r.QuantityNeeded,
 
             r.OriginRequisitionID
-                ? 'Requisition #' + r.OriginRequisitionID
+                ? formatRF(r.OriginRequisitionID)
                 : 'Stock replenishment',
 
             buttons([
@@ -981,132 +974,10 @@ function render(view) {
                     'DispatchPO',
                     r.POID,
                     'Use this if you sent the PO manually outside email.'
-                ],
-
-                p.CanManage
-                && r.OutstandingQuantity > 0
-                && [
-                    'Sent to Supplier',
-                    'Partially Delivered'
-                ].includes(r.Status)
-                && [
-                    'Record delivery / replacement',
-                    'PrepareDelivery',
-                    r.POID
                 ]
             ])
         ]
     );
-
-    selectOptions(
-        find(view, '#receiptPO'),
-
-        d.orders.filter((r) =>
-            [
-                'Sent to Supplier',
-                'Partially Delivered'
-            ].includes(r.Status)
-            && r.OutstandingQuantity > 0
-        ),
-
-        (r) =>
-            `PO #${r.POID} — ${r.ItemName}; `
-            + `outstanding ${r.OutstandingQuantity}`,
-
-        'POID'
-    );
-
-    table(
-        view,
-        '#receiptTable',
-        [
-            'DR',
-            'Delivery reference',
-            'PO',
-            'Delivered',
-            'Accepted',
-            'Rejected',
-            'Inspection / notes',
-            'Receiving handoff',
-            'Replacement / supplier balance',
-            'Actions'
-        ],
-        d.receipts,
-        (r) => [
-            r.DRID,
-            r.SupplierDRNumber,
-            r.POID,
-            r.QuantityDelivered,
-            r.QuantityAccepted,
-            r.QuantityRejected,
-
-            r.Status + (
-                r.Notes
-                    ? ': ' + r.Notes
-                    : ''
-            ),
-
-            r.InventoryUpdated
-                ? 'Stock updated'
-                : r.RMID
-                    ? 'RM #' + r.RMID + ' pending stock update'
-                    : r.QuantityAccepted > 0
-                        ? 'Awaiting RM'
-                        : 'No accepted stock',
-
-            r.QuantityRejected > 0
-                ? replacementOrder(view, r.POID)
-                    ? `Awaiting ${replacementOrder(
-                        view,
-                        r.POID
-                    ).OutstandingQuantity
-                    } unit(s) on this PO`
-                    : 'No further supplier quantity outstanding; '
-                    + 'check Receiving for accepted deliveries'
-                : '—',
-
-            buttons([
-                r.QuantityRejected > 0
-                && [
-                    'Print return slip',
-                    'PrintReturnSlip',
-                    r.DRID,
-                    'Print the supplier return slip for the '
-                    + 'rejected items on this delivery.'
-                ],
-
-                r.QuantityRejected > 0
-                && replacementOrder(view, r.POID)
-                && [
-                    'Replacement email',
-                    'EmailReplacement',
-                    r.DRID
-                ],
-
-                p.CanManage
-                && r.QuantityRejected > 0
-                && replacementOrder(view, r.POID)
-                && r.SupplierDRNumber
-                && !r.ReplacementRequestedAt
-                && [
-                    'I requested replacement',
-                    'ReplacementSent',
-                    r.DRID
-                ],
-
-                p.CanManage
-                && r.QuantityRejected > 0
-                && replacementOrder(view, r.POID)
-                && [
-                    'Record replacement delivery',
-                    'PrepareReplacement',
-                    r.DRID
-                ]
-            ])
-        ]
-    );
-
-    updateReceiptHint(view);
 
     table(
         view,
@@ -1307,83 +1178,6 @@ async function handleSubmit(view, event) {
         });
     } else if (form.id === 'budgetForm') {
         await act(view, 'SetBudget', values);
-    } else if (form.id === 'receiptForm') {
-        const delivered = Number(values.delivered);
-        const accepted = Number(values.accepted);
-        const rejected = Number(values.rejected);
-
-        if (![delivered, accepted, rejected]
-            .every(Number.isInteger)
-            || delivered <= 0
-            || accepted < 0
-            || rejected < 0
-            || delivered !== accepted + rejected) {
-
-            say(
-                view,
-                'Delivered quantity must be positive '
-                + 'and equal accepted plus rejected.'
-            );
-
-            return;
-        }
-
-        const po = replacementOrder(
-            view,
-            Number(find(view, '#receiptPO').value)
-        );
-
-        if (!po
-            || accepted > po.OutstandingQuantity) {
-
-            showPurchasingToast(
-                view,
-                'Accepted quantity cannot exceed '
-                + 'the PO outstanding quantity.',
-                true,
-                'Delivery check'
-            );
-
-            return;
-        }
-
-        if (rejected > 0
-            && !String(values.notes || '').trim()) {
-
-            showPurchasingToast(
-                view,
-                'Describe the rejected items '
-                + 'before recording the delivery.',
-                true,
-                'Delivery check'
-            );
-
-            form.elements.notes.focus();
-
-            return;
-        }
-
-        const drSig = await openSignatureDialog({
-            title: 'Sign Delivery Check',
-            message: `Sign as checker to record supplier delivery for PO-${pad(po.POID)} (${po.ItemName}: ${delivered} delivered, ${accepted} accepted, ${rejected} rejected).`,
-            stageLabel: 'Checked by signature',
-            confirmLabel: 'I confirm this signature and the inspected delivery quantities.',
-            submitText: 'Confirm & Record Check'
-        });
-
-        if (!drSig || view.closed) {
-            return;
-        }
-
-        await act(view, 'RecordDR', {
-            ...values,
-
-            poID: Number(
-                find(view, '#receiptPO').value
-            ),
-            signature: drSig.signature,
-            confirmed: 'true'
-        });
     } else if (form.id === 'decisionForm') {
         const notes = find(
             view,
@@ -1582,58 +1376,7 @@ async function handleClick(view, event) {
         (r) => r.POID === id
     );
 
-    if (action === 'PrepareDelivery'
-        || action === 'PrepareReplacement') {
-
-        const receipt = action === 'PrepareReplacement'
-            ? view.data.receipts.find(
-                (r) => r.DRID === id
-            )
-            : null;
-
-        const po = replacementOrder(
-            view,
-            receipt ? receipt.POID : id
-        );
-
-        if (!po) return;
-
-        const form = find(view, '#receiptForm');
-
-        find(view, '#receiptPO').value =
-            String(po.POID);
-
-        find(view, '#deliveryReference').value =
-            'Generated when saved';
-
-        const qty = receipt
-            ? Math.min(
-                receipt.QuantityRejected,
-                po.OutstandingQuantity
-            )
-            : po.OutstandingQuantity;
-
-        form.elements.delivered.value = qty;
-        form.elements.accepted.value = qty;
-        form.elements.rejected.value = 0;
-
-        form.elements.notes.value = receipt
-            ? `Replacement for ${receipt.SupplierDRNumber
-            || 'DR #' + receipt.DRID
-            }.`
-            : '';
-
-        updateReceiptHint(view);
-
-        form.scrollIntoView({
-            behavior: 'smooth',
-            block: 'center'
-        });
-
-        form.elements.delivered.focus({
-            preventScroll: true
-        });
-    } else if (action === 'CreatePR') {
+    if (action === 'CreatePR') {
         const repf = view.data?.replenishments?.find((r) => r.RepFID === id);
         const prSig = await openSignatureDialog({
             title: 'Sign & Create Purchase Request',
@@ -1709,10 +1452,6 @@ async function handleClick(view, event) {
         await act(view, action, {
             followupID: id
         });
-    } else if (action === 'ReplacementSent') {
-        await act(view, action, {
-            drID: id
-        });
     } else if (action === 'EditQuotation') {
         const quotation = view.data.quotations.find(
             (r) => r.QuotationID === id
@@ -1740,8 +1479,6 @@ async function handleClick(view, event) {
         );
     } else if (action === 'PrintPO' && order) {
         await printPurchaseOrder(view, order.POID);
-    } else if (action === 'PrintReturnSlip') {
-        await printReturnSlip(view, id);
     } else if (action === 'SendPO' && order) {
         promptAndSendPOEmail(view, order, false);
     } else if (action === 'SendFollowup') {
@@ -1752,58 +1489,7 @@ async function handleClick(view, event) {
         if (followup) {
             promptAndSendFollowupEmail(view, followup);
         }
-    } else if (action === 'EmailReplacement') {
-        const receipt = view.data.receipts.find(
-            (r) => r.DRID === id
-        );
-
-        if (!receipt) return;
-
-        const po = view.data.orders.find(
-            (r) => r.POID === receipt.POID
-        );
-
-        if (!po) return;
-
-        promptAndSendReplacementEmail(view, receipt, po);
     }
-}
-
-function replacementOrder(view, poID) {
-    return view.data?.orders.find((po) =>
-        po.POID === poID
-        && [
-            'Sent to Supplier',
-            'Partially Delivered'
-        ].includes(po.Status)
-        && po.OutstandingQuantity > 0
-    );
-}
-
-function updateReceiptHint(view) {
-    const hint = find(view, '#receiptOutstanding');
-
-    if (!hint) return;
-
-    const poID = Number(
-        find(view, '#receiptPO').value
-    );
-
-    const po = view.data?.orders.find(
-        (r) => r.POID === poID
-    );
-
-    hint.textContent = po
-        ? `PO #${po.POID}: ordered ${po.QuantityOrdered}; `
-        + `accepted ${po.AcceptedQuantity}; `
-        + `stocked ${po.StockedQuantity}; `
-        + `still awaiting supplier ${po.OutstandingQuantity}. `
-        + 'Receive each accepted delivery once in Receiving. '
-        + 'Record replacements here against this same PO.'
-
-        : 'Select a PO to see its outstanding quantity. '
-        + 'Replacement deliveries use the same PO '
-        + 'and a new generated delivery reference.';
 }
 
 function emailStatusCell(order) {
@@ -2024,197 +1710,6 @@ function promptAndSendFollowupEmail(view, followup) {
             );
         }
     });
-}
-
-function promptAndSendReplacementEmail(view, receipt, po) {
-    if (view.root.querySelector('.purchasing-remove-dialog')) {
-        return;
-    }
-
-    const recipient = String(po.SupplierEmail || '').trim();
-    const poCode = 'PO-' + pad(po.POID);
-    const drCode = receipt.SupplierDRNumber || ('DR-' + pad(receipt.DRID));
-    const replacementQty = Math.max(
-        0,
-        Math.min(
-            Number(receipt.QuantityRejected || 0),
-            Number(po.OutstandingQuantity || 0)
-        )
-    );
-
-    const defaultSubject = `Replacement Request: ${poCode} — ${po.ItemName}`;
-    const defaultBody = [
-        `Dear ${po.SupplierName || 'Supplier'},`,
-        '',
-        `We are requesting a replacement for the rejected item(s) under ${poCode}.`,
-        '',
-        `Item: ${po.ItemName}`,
-        `Delivery Reference: ${drCode}`,
-        `Replacement Quantity Needed: ${replacementQty} unit(s)`,
-        `Discrepancy / Inspection Notes: ${receipt.Notes || 'Rejected upon delivery inspection.'}`,
-        '',
-        'Kindly confirm the earliest schedule for the replacement delivery.',
-        '',
-        'Thank you.'
-    ].join('\n');
-
-    const previousFocus = document.activeElement;
-    const dialog = document.createElement('dialog');
-    dialog.className = 'purchasing-remove-dialog purchasing-draft-dialog';
-
-    const content = document.createElement('div');
-    content.className = 'purchasing-remove-content';
-
-    const heading = document.createElement('h3');
-    heading.textContent = `Replacement Email Draft — ${poCode}`;
-
-    const intro = document.createElement('p');
-    intro.textContent =
-        'Review or customize the email draft below before sending to the supplier.';
-
-    content.append(heading, intro);
-
-    if (recipient) {
-        const recipientBox = document.createElement('span');
-        recipientBox.className = 'purchasing-email-recipient';
-        recipientBox.textContent =
-            `To: ${po.SupplierName || 'Supplier'} <${recipient}>`;
-        content.appendChild(recipientBox);
-    } else {
-        const warningBox = document.createElement('div');
-        warningBox.className = 'purchasing-email-warning';
-        warningBox.textContent =
-            'This supplier has no email address on file. Update the supplier record under Suppliers before sending.';
-        content.appendChild(warningBox);
-    }
-
-    const fields = document.createElement('div');
-    fields.className = 'purchasing-draft-fields';
-
-    const subjectLabel = document.createElement('label');
-    subjectLabel.textContent = 'Subject';
-    const subjectInput = document.createElement('input');
-    subjectInput.type = 'text';
-    subjectInput.maxLength = 250;
-    subjectInput.value = defaultSubject;
-    subjectLabel.appendChild(subjectInput);
-
-    const bodyLabel = document.createElement('label');
-    bodyLabel.textContent = 'Message Draft';
-    const bodyInput = document.createElement('textarea');
-    bodyInput.rows = 8;
-    bodyInput.maxLength = 4000;
-    bodyInput.value = defaultBody;
-    bodyLabel.appendChild(bodyInput);
-
-    fields.append(subjectLabel, bodyLabel);
-    content.appendChild(fields);
-
-    const actions = document.createElement('div');
-    actions.className = 'purchasing-remove-actions';
-
-    const cancelBtn = document.createElement('button');
-    cancelBtn.type = 'button';
-    cancelBtn.className = 'btn btn--ghost';
-    cancelBtn.textContent = 'Cancel';
-
-    const mailtoBtn = document.createElement('button');
-    mailtoBtn.type = 'button';
-    mailtoBtn.className = 'btn btn--ghost';
-    mailtoBtn.textContent = 'Open in Mail App';
-    mailtoBtn.disabled = !recipient;
-
-    const sendBtn = document.createElement('button');
-    sendBtn.type = 'button';
-    sendBtn.className = 'btn btn--primary';
-    sendBtn.textContent = 'Send Email';
-    sendBtn.disabled = !recipient;
-
-    cancelBtn.addEventListener('click', () => dialog.close());
-
-    mailtoBtn.addEventListener('click', () => {
-        const draftSubject = subjectInput.value.trim() || defaultSubject;
-        const draftBody = bodyInput.value.trim() || defaultBody;
-        dialog.close();
-        dialog.remove();
-        email(view, recipient, draftSubject, draftBody);
-    });
-
-    sendBtn.addEventListener('click', async () => {
-        const draftSubject = subjectInput.value.trim();
-        const draftBody = bodyInput.value.trim();
-
-        if (!draftSubject) {
-            subjectInput.focus();
-            showPurchasingToast(view, 'Please enter an email subject.', true, 'Missing subject');
-            return;
-        }
-        if (!draftBody) {
-            bodyInput.focus();
-            showPurchasingToast(view, 'Please enter the replacement message before sending.', true, 'Missing message');
-            return;
-        }
-        if (sendBtn.disabled || view.busy || view.closed) {
-            return;
-        }
-
-        sendBtn.disabled = true;
-        dialog.close();
-        dialog.remove();
-
-        lock(view, true);
-        say(view, `Sending replacement request for ${poCode} to ${recipient}...`);
-
-        let sentOk = false;
-        let feedback = '';
-
-        try {
-            const res = await invoke('PurchasingSendReplacementEmail', {
-                poID: po.POID,
-                drID: receipt.DRID,
-                replacementQty,
-                deliveryReference: drCode,
-                subject: draftSubject,
-                body: draftBody
-            });
-            sentOk = true;
-            feedback = res?.Message
-                || `Replacement request for ${poCode} was emailed to ${recipient}.`;
-        } catch (error) {
-            feedback = error.message
-                || `Unable to send replacement email for ${poCode}.`;
-        } finally {
-            lock(view, false);
-        }
-
-        if (view.closed) return;
-
-        await refresh(view, feedback);
-        showPurchasingToast(
-            view,
-            feedback,
-            !sentOk,
-            sentOk ? 'Replacement email sent' : 'Email failed'
-        );
-    });
-
-    dialog.addEventListener('close', () => {
-        dialog.remove();
-        if (!view.closed && previousFocus?.isConnected) {
-            previousFocus.focus();
-        }
-    }, { once: true });
-
-    actions.append(cancelBtn, mailtoBtn, sendBtn);
-    content.appendChild(actions);
-    dialog.appendChild(content);
-    view.root.appendChild(dialog);
-    dialog.showModal();
-    if (recipient) {
-        sendBtn.focus();
-    } else {
-        cancelBtn.focus();
-    }
 }
 
 function orderText(order) {
@@ -2477,212 +1972,6 @@ function buildPurchaseOrderDocument(order) {
 
 // Kani nga function kay nag-print sa Return Slip para sa mga
 // rejected items sa supplier delivery. On-demand ra ang fetch.
-async function printReturnSlip(view, drID) {
-    try {
-        const result = await invoke(
-            'PurchasingReturnSlipPrint',
-            { drID }
-        );
-
-        const slip = result?.slip;
-
-        if (!slip || !slip.header) {
-            throw new Error(
-                'The delivery receipt could not be found.'
-            );
-        }
-
-        await printDocument(
-            buildReturnSlipDocument(
-                slip.header,
-                slip.items || [],
-                slip.signatures || []
-            )
-        );
-    } catch (error) {
-        showPurchasingToast(
-            view,
-            error.message
-            || 'Unable to print the return slip.',
-            true,
-            'Print unavailable'
-        );
-    }
-}
-
-function buildReturnSlipDocument(header, items, signatures = []) {
-    const totals = items.reduce(
-        (sum, item) => ({
-            delivered: sum.delivered
-                + Number(item.QuantityDelivered || 0),
-            accepted: sum.accepted
-                + Number(item.QuantityAccepted || 0),
-            rejected: sum.rejected
-                + Number(item.QuantityRejected || 0)
-        }),
-        { delivered: 0, accepted: 0, rejected: 0 }
-    );
-
-    const contact = [
-        header.SupplierContact,
-        header.SupplierPhone,
-        header.SupplierEmail
-    ].filter(Boolean).join(' \u00b7 ');
-
-    return {
-        title: 'RETURN SLIP',
-        code: 'RS-' + pad(header.DRID),
-        codeLabel: 'Slip No.',
-        status: header.Status,
-        salonName: header.SalonName,
-        salonTagline: header.SalonTagline,
-
-        meta: [
-            {
-                label: 'Delivery date',
-                value: formatPrintDate(header.DeliveryDate)
-            },
-            {
-                label: 'Supplier DR',
-                value: header.SupplierDRNumber
-            },
-            {
-                label: 'Purchase order',
-                value: 'PO-' + pad(header.POID)
-            },
-            {
-                label: 'PO status',
-                value: header.POStatus
-            },
-            {
-                label: 'Replenishment',
-                value: 'RepF-' + pad(header.RepFID)
-            },
-            {
-                label: 'Recorded by',
-                value: header.RecordedByName
-            }
-        ],
-
-        parties: [
-            {
-                title: 'Return to supplier',
-                lines: [
-                    header.SupplierName,
-                    header.SupplierCode
-                        ? 'Supplier code: ' + header.SupplierCode
-                        : '',
-                    contact,
-                    header.SupplierAddress
-                ]
-            },
-            {
-                title: 'Return reference',
-                lines: [
-                    'Original PO: PO-' + pad(header.POID),
-                    header.OriginRequisitionID
-                        ? 'Origin requisition: RF-'
-                        + pad(header.OriginRequisitionID)
-                        : 'Stock replenishment',
-                    'Outstanding on PO: '
-                    + header.OutstandingQuantity
-                ]
-            }
-        ],
-
-        sections: [
-            {
-                type: 'table',
-                title: 'Returned items',
-                columns: [
-                    { label: '#', align: 'center' },
-                    { label: 'Item code' },
-                    { label: 'Description' },
-                    { label: 'Unit' },
-                    {
-                        label: 'Delivered',
-                        align: 'right'
-                    },
-                    {
-                        label: 'Accepted',
-                        align: 'right'
-                    },
-                    {
-                        label: 'Rejected',
-                        align: 'right'
-                    },
-                    { label: 'Remarks' }
-                ],
-                rows: items.map((item, index) => [
-                    index + 1,
-                    item.ItemCode,
-                    item.ItemName,
-                    item.UnitOfMeasure,
-                    item.QuantityDelivered,
-                    item.QuantityAccepted,
-                    item.QuantityRejected,
-                    item.Remarks
-                ]),
-                foot: [[
-                    {
-                        text: 'Total',
-                        colSpan: 4,
-                        align: 'right'
-                    },
-                    {
-                        text: totals.delivered,
-                        align: 'right'
-                    },
-                    {
-                        text: totals.accepted,
-                        align: 'right'
-                    },
-                    {
-                        text: totals.rejected,
-                        align: 'right'
-                    },
-                    { text: '' }
-                ]]
-            }
-        ],
-
-        notes: [
-            header.Notes
-                ? {
-                    label: 'Inspection notes:',
-                    value: header.Notes
-                }
-                : null,
-            header.ReplacementRequestedAt
-                ? {
-                    label: 'Replacement requested:',
-                    value: formatPrintDate(
-                        header.ReplacementRequestedAt,
-                        true
-                    )
-                }
-                : null
-        ].filter(Boolean),
-
-        signatures: [
-            toPrintSignatureBlock(
-                findStageSignature(signatures, 'Recorded'),
-                'Recorded by',
-                header.RecordedByName
-            ),
-            {
-                name: ' ',
-                label: 'Supplier representative'
-            },
-            toPrintSignatureBlock(
-                findStageSignature(signatures, 'Approved'),
-                'Approved by',
-                ' '
-            )
-        ]
-    };
-}
-
 function showPurchasingToast(
     view,
     message,

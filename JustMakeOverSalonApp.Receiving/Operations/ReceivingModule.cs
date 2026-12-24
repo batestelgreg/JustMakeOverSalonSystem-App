@@ -1,5 +1,7 @@
+using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using System.Web.Script.Serialization;
 using JustMakeOverSalonApp.Core.Bridge;
 using JustMakeOverSalonApp.Core.Data;
 
@@ -23,6 +25,10 @@ namespace JustMakeOverSalonApp.Receiving.Operations
             registry.Register("ReceivingOverview", HandleReceivingOverviewAsync);
             registry.Register("ReceivingSubmit", HandleReceivingSubmitAsync);
             registry.Register("ReceivingCheckedDR", HandleReceivingCheckedDRAsync);
+            registry.Register("ReceivingRecordDR", HandleReceivingRecordDRAsync);
+            registry.Register("ReceivingReplacementSent", HandleReceivingReplacementSentAsync);
+            registry.Register("ReceivingReturnSlipPrint", HandleReceivingReturnSlipPrintAsync);
+            registry.Register("ReceivingSendReplacementEmail", HandleReceivingSendReplacementEmailAsync);
 
             // Kani nga operation kay ON-DEMAND print call ra. Wala ni
             // ma-apil sa page load.
@@ -43,7 +49,9 @@ namespace JustMakeOverSalonApp.Receiving.Operations
                 pending = overview.Pending,
                 history = overview.History,
                 items = overview.Items,
-                checkedDRs = overview.CheckedDRs
+                checkedDRs = overview.CheckedDRs,
+                dispatchedPOs = overview.DispatchedPOs,
+                deliveryChecks = overview.DeliveryChecks
             }, null);
         }
 
@@ -99,6 +107,62 @@ namespace JustMakeOverSalonApp.Receiving.Operations
                 inventoryLogID);
 
             context.SendResponse(requestID, true, new { receipt }, null);
+        }
+
+        private async Task HandleReceivingRecordDRAsync(Dictionary<string, object> payload, string requestID)
+        {
+            var actor = context.RequireUser();
+            string signature = context.GetValueAsString(payload, "signature");
+            string confirmedText = context.GetValueAsString(payload, "confirmed");
+            bool confirmed = string.Equals(confirmedText, "true", StringComparison.OrdinalIgnoreCase)
+                || confirmedText == "1";
+
+            var cleanPayload = new Dictionary<string, object>(payload);
+            cleanPayload.Remove("signature");
+            cleanPayload.Remove("confirmed");
+
+            string json = new JavaScriptSerializer().Serialize(cleanPayload);
+            var result = await service.RecordDRAsync(actor, json, signature, confirmed);
+
+            if (result != null && result.TryGetValue("ID", out object idObj) && idObj != null
+                && int.TryParse(Convert.ToString(idObj), out int drID) && drID > 0)
+            {
+                var sigRepo = new DocumentSignatureRepository(new SqlConnectionFactory());
+                sigRepo.Sign(actor.UserID, "DELIVERY_CHECK", drID, "Checked", signature, true);
+            }
+
+            context.SendResponse(requestID, true, result, null);
+        }
+
+        private async Task HandleReceivingReplacementSentAsync(Dictionary<string, object> payload, string requestID)
+        {
+            var actor = context.RequireUser();
+            int drID = context.GetValueAsInt(payload, "drID");
+            var result = await service.MarkReplacementSentAsync(actor, drID);
+            context.SendResponse(requestID, true, result, null);
+        }
+
+        private async Task HandleReceivingReturnSlipPrintAsync(Dictionary<string, object> payload, string requestID)
+        {
+            var actor = context.RequireUser();
+            int drID = context.GetValueAsInt(payload, "drID");
+            var slip = await service.GetReturnSlipPrintAsync(actor, drID);
+            context.SendResponse(requestID, true, new { slip }, null);
+        }
+
+        private async Task HandleReceivingSendReplacementEmailAsync(Dictionary<string, object> payload, string requestID)
+        {
+            var actor = context.RequireUser();
+            var result = await service.SendReplacementEmailAsync(
+                actor,
+                context.GetValueAsInt(payload, "poID"),
+                context.GetValueAsInt(payload, "drID"),
+                context.GetValueAsInt(payload, "replacementQty"),
+                context.GetValueAsString(payload, "deliveryReference"),
+                context.GetValueAsString(payload, "subject"),
+                context.GetValueAsString(payload, "body"));
+
+            context.SendResponse(requestID, true, result, null);
         }
 
         // Kani nga helper kay mo-convert sa repFID string ngadto sa nullable int

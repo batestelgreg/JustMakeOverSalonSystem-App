@@ -30,7 +30,9 @@ namespace JustMakeOverSalonApp.Receiving.Repositories
                 Pending = new List<ReceivingPendingRecord>(),
                 History = new List<ReceivingHistoryRecord>(),
                 Items = new List<ReceivingItemRecord>(),
-                CheckedDRs = new List<ReceivingCheckedDRRecord>()
+                CheckedDRs = new List<ReceivingCheckedDRRecord>(),
+                DispatchedPOs = new List<ReceivingDispatchedPORecord>(),
+                DeliveryChecks = new List<ReceivingDeliveryCheckRecord>()
             };
 
             using (var connection = connectionFactory.CreateOpenConnection())
@@ -105,9 +107,201 @@ namespace JustMakeOverSalonApp.Receiving.Repositories
                         }
                     }
                 }
+
+                // Result sets 5 & 6: dispatched POs & supplier delivery check history.
+                using (var command = new SqlCommand("dbo.usp_Receiving_GetDeliveryCheckData", connection)
+                {
+                    CommandType = CommandType.StoredProcedure
+                })
+                {
+                    command.Parameters.Add("@ActorUserID", SqlDbType.Int).Value = actorUserID;
+
+                    using (var reader = command.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            overview.DispatchedPOs.Add(MapDispatchedPO(reader));
+                        }
+
+                        if (reader.NextResult())
+                        {
+                            while (reader.Read())
+                            {
+                                overview.DeliveryChecks.Add(MapDeliveryCheck(reader));
+                            }
+                        }
+                    }
+                }
             }
 
             return overview;
+        }
+
+        public Dictionary<string, object> ExecuteWorkspaceAction(
+            int actorUserID,
+            string action,
+            string payloadJson)
+        {
+            using (var connection = connectionFactory.CreateOpenConnection())
+            using (var command = new SqlCommand(
+                "dbo.usp_PurchasingWorkspace_ActionWithFlowAlignment",
+                connection))
+            {
+                command.CommandType = CommandType.StoredProcedure;
+                command.Parameters.Add("@ActorUserID", SqlDbType.Int).Value = actorUserID;
+                command.Parameters.Add("@Action", SqlDbType.VarChar, 30).Value = action;
+                command.Parameters.Add("@Payload", SqlDbType.NVarChar, -1).Value =
+                    string.IsNullOrWhiteSpace(payloadJson) ? "{}" : payloadJson;
+
+                using (var reader = command.ExecuteReader())
+                {
+                    var rows = SqlResultReader.ReadRows(reader);
+                    return rows.Count > 0 ? rows[0] : new Dictionary<string, object>();
+                }
+            }
+        }
+
+        public Dictionary<string, object> GetReturnSlipPrint(int actorUserID, int drID)
+        {
+            using (var connection = connectionFactory.CreateOpenConnection())
+            using (var command = new SqlCommand("dbo.usp_Purchasing_GetReturnSlip", connection))
+            {
+                command.CommandType = CommandType.StoredProcedure;
+                command.Parameters.Add("@ActorUserID", SqlDbType.Int).Value = actorUserID;
+                command.Parameters.Add("@DRID", SqlDbType.Int).Value = drID;
+
+                using (var reader = command.ExecuteReader())
+                {
+                    var header = SqlResultReader.ReadRow(reader);
+                    if (header == null)
+                    {
+                        return null;
+                    }
+
+                    var items = reader.NextResult()
+                        ? SqlResultReader.ReadRows(reader)
+                        : new List<Dictionary<string, object>>();
+
+                    var sigRepo = new DocumentSignatureRepository(connectionFactory);
+                    var sigResult = sigRepo.GetPrintPack(actorUserID, "RETURN_SLIP", drID);
+
+                    return new Dictionary<string, object>
+                    {
+                        ["header"] = header,
+                        ["items"] = items,
+                        ["signatures"] = sigResult["signatures"]
+                    };
+                }
+            }
+        }
+
+        public Dictionary<string, object> GetPurchaseOrderPrint(int actorUserID, int poID)
+        {
+            using (var connection = connectionFactory.CreateOpenConnection())
+            using (var command = new SqlCommand("dbo.usp_Purchasing_GetPurchaseOrderPrint", connection))
+            {
+                command.CommandType = CommandType.StoredProcedure;
+                command.Parameters.Add("@ActorUserID", SqlDbType.Int).Value = actorUserID;
+                command.Parameters.Add("@POID", SqlDbType.Int).Value = poID;
+
+                using (var reader = command.ExecuteReader())
+                {
+                    return SqlResultReader.ReadRow(reader);
+                }
+            }
+        }
+
+        public Dictionary<string, object> BeginReplacementEmailLog(int actorUserID, int poID, string subject)
+        {
+            using (var connection = connectionFactory.CreateOpenConnection())
+            using (var command = new SqlCommand("dbo.usp_Purchasing_BeginEmailLog", connection))
+            {
+                command.CommandType = CommandType.StoredProcedure;
+                command.Parameters.Add("@ActorUserID", SqlDbType.Int).Value = actorUserID;
+                command.Parameters.Add("@POID", SqlDbType.Int).Value = poID;
+                command.Parameters.Add("@EmailType", SqlDbType.VarChar, 30).Value = "REPLACEMENT_REQUEST";
+                command.Parameters.Add("@FollowupID", SqlDbType.Int).Value = DBNull.Value;
+                command.Parameters.Add("@Subject", SqlDbType.NVarChar, 300).Value =
+                    string.IsNullOrWhiteSpace(subject) ? (object)DBNull.Value : subject;
+
+                using (var reader = command.ExecuteReader())
+                {
+                    return SqlResultReader.ReadRow(reader);
+                }
+            }
+        }
+
+        public Dictionary<string, object> CompleteReplacementEmailLog(
+            int actorUserID,
+            long emailLogID,
+            string emailStatus,
+            string errorMessage)
+        {
+            using (var connection = connectionFactory.CreateOpenConnection())
+            using (var command = new SqlCommand("dbo.usp_Purchasing_CompleteEmailLog", connection))
+            {
+                command.CommandType = CommandType.StoredProcedure;
+                command.Parameters.Add("@ActorUserID", SqlDbType.Int).Value = actorUserID;
+                command.Parameters.Add("@EmailLogID", SqlDbType.BigInt).Value = emailLogID;
+                command.Parameters.Add("@EmailStatus", SqlDbType.VarChar, 20).Value = emailStatus;
+                command.Parameters.Add("@ErrorMessage", SqlDbType.NVarChar, 1000).Value =
+                    string.IsNullOrWhiteSpace(errorMessage) ? (object)DBNull.Value : errorMessage;
+                command.Parameters.Add("@MarkDispatched", SqlDbType.Bit).Value = false;
+
+                using (var reader = command.ExecuteReader())
+                {
+                    return SqlResultReader.ReadRow(reader);
+                }
+            }
+        }
+
+        private static ReceivingDispatchedPORecord MapDispatchedPO(SqlDataReader reader)
+        {
+            return new ReceivingDispatchedPORecord
+            {
+                POID = reader.GetInt32(0),
+                PRID = reader.GetInt32(1),
+                RepFID = reader.GetInt32(2),
+                OriginRequisitionID = reader.IsDBNull(3) ? (int?)null : reader.GetInt32(3),
+                OriginRFCode = reader.IsDBNull(4) ? null : reader.GetString(4),
+                ItemID = reader.GetInt32(5),
+                ItemCode = reader.GetString(6),
+                ItemName = reader.GetString(7),
+                SupplierID = reader.GetInt32(8),
+                SupplierName = reader.GetString(9),
+                SupplierEmail = reader.IsDBNull(10) ? null : reader.GetString(10),
+                QuantityOrdered = reader.GetInt32(11),
+                AcceptedQuantity = reader.GetInt32(12),
+                StockedQuantity = reader.GetInt32(13),
+                OutstandingQuantity = reader.GetInt32(14),
+                Status = reader.GetString(15),
+                ExpectedDate = reader.IsDBNull(16) ? (DateTime?)null : reader.GetDateTime(16)
+            };
+        }
+
+        private static ReceivingDeliveryCheckRecord MapDeliveryCheck(SqlDataReader reader)
+        {
+            return new ReceivingDeliveryCheckRecord
+            {
+                DRID = reader.GetInt32(0),
+                POID = reader.GetInt32(1),
+                SupplierDRNumber = reader.IsDBNull(2) ? null : reader.GetString(2),
+                DeliveryDate = reader.GetDateTime(3),
+                Status = reader.GetString(4),
+                Notes = reader.IsDBNull(5) ? null : reader.GetString(5),
+                QuantityDelivered = reader.GetInt32(6),
+                QuantityAccepted = reader.GetInt32(7),
+                QuantityRejected = reader.GetInt32(8),
+                RMID = reader.IsDBNull(9) ? (int?)null : reader.GetInt32(9),
+                InventoryUpdated = !reader.IsDBNull(10) && reader.GetBoolean(10),
+                ReplacementRequestedAt = reader.IsDBNull(11) ? (DateTime?)null : reader.GetDateTime(11),
+                ItemCode = reader.IsDBNull(12) ? null : reader.GetString(12),
+                ItemName = reader.IsDBNull(13) ? null : reader.GetString(13),
+                SupplierName = reader.IsDBNull(14) ? null : reader.GetString(14),
+                SupplierEmail = reader.IsDBNull(15) ? null : reader.GetString(15),
+                POOutstandingQuantity = reader.GetInt32(16),
+                POStatus = reader.IsDBNull(17) ? null : reader.GetString(17)
+            };
         }
 
         // Kani nga method nag-submit sa receiving uban sa confirmed digital signature.

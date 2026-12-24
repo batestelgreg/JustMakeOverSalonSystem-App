@@ -1,4 +1,4 @@
--- =============================================================================
+﻿-- =============================================================================
 -- JustMakeOverSalonDB Consolidated Clean-Starter Setup Script
 -- Generated from live JustMakeOverSalonDB (Schema + Clean Starter Seed Data)
 -- =============================================================================
@@ -225,6 +225,26 @@ BEGIN
         CHAR(64),
         HASHBYTES('SHA2_256', ISNULL(@canonical, N'')),
         2);
+END;
+GO
+
+CREATE FUNCTION [dbo].[fn_FormatRequisitionCode]
+(
+    @RequisitionID INT
+)
+RETURNS NVARCHAR(20)
+WITH SCHEMABINDING
+AS
+BEGIN
+    IF @RequisitionID IS NULL OR @RequisitionID <= 0
+        RETURN NULL;
+
+    RETURN CASE
+        WHEN @RequisitionID >= 10000
+            THEN N'RF-' + CAST(@RequisitionID AS NVARCHAR(12))
+        ELSE
+            N'RF-' + RIGHT(N'0000' + CAST(@RequisitionID AS NVARCHAR(12)), 4)
+    END;
 END;
 GO
 
@@ -1066,78 +1086,43 @@ BEGIN
     SET NOCOUNT ON;
     SET XACT_ABORT ON;
 
-    IF dbo.fn_DeliveryCanAcknowledge
-       (
-           @ActorUserID,
-           @DeliveryID
-       ) = 0
-        THROW 50401,
-            'Only the Requestor of this receipt or an Admin can acknowledge it.',
-            1;
+    IF dbo.fn_DeliveryCanAcknowledge(@ActorUserID, @DeliveryID) = 0
+        THROW 50401, 'Only the Requestor of this receipt or an Admin can acknowledge it.', 1;
 
-    IF NOT EXISTS
-    (
-        SELECT 1
-        FROM dbo.DELIVERIES
-        WHERE DeliveryID = @DeliveryID
-          AND Status = N'Issued'
-    )
-        THROW 50409,
-            'Only an issued acknowledgement receipt can be signed and completed.',
-            1;
+    IF NOT EXISTS (SELECT 1 FROM dbo.DELIVERIES WHERE DeliveryID = @DeliveryID AND Status = N'Issued')
+        THROW 50409, 'Only an issued acknowledgement receipt can be signed and completed.', 1;
 
-    IF NOT EXISTS
-    (
-        SELECT 1
-        FROM dbo.DELIVERIES
+    IF NOT EXISTS (
+        SELECT 1 FROM dbo.DELIVERIES
         WHERE DeliveryID = @DeliveryID
           AND IssuedByUserID IS NOT NULL
-          AND NULLIF
-              (
-                  LTRIM(RTRIM(IssuedSignatureData)),
-                  N''
-              ) IS NOT NULL
+          AND NULLIF(LTRIM(RTRIM(IssuedSignatureData)), N'') IS NOT NULL
     )
-        THROW 50423,
-            'The items must be issued with an inventory signature before the acknowledgement receipt can be completed.',
-            1;
+        THROW 50423, 'The items must be issued with an inventory signature before the acknowledgement receipt can be completed.', 1;
 
     IF NULLIF(LTRIM(RTRIM(@Signature)), N'') IS NULL
-        THROW 50410,
-            'A signature is required before completing the delivery.',
-            1;
+        THROW 50410, 'A signature is required before completing the delivery.', 1;
 
     IF @Signature NOT LIKE N'data:image/%'
-        THROW 50411,
-            'The signature image is not valid.',
-            1;
+        THROW 50411, 'The signature image is not valid.', 1;
 
     IF LEN(@Signature) > 2000000
-        THROW 50412,
-            'The signature image is too large.',
-            1;
+        THROW 50412, 'The signature image is too large.', 1;
 
-    IF EXISTS
-    (
-        SELECT 1
-        FROM dbo.DELIVERIES
+    IF EXISTS (
+        SELECT 1 FROM dbo.DELIVERIES
         WHERE DeliveryID = @DeliveryID
-          AND NULLIF
-              (
-                  LTRIM(RTRIM(DiscrepancyNotes)),
-                  N''
-              ) IS NOT NULL
+          AND NULLIF(LTRIM(RTRIM(DiscrepancyNotes)), N'') IS NOT NULL
           AND DiscrepancyResolvedAt IS NULL
     )
-        THROW 50417,
-            'A discrepancy is still open. Re-issue the acknowledgement receipt after the item is replaced or the record is corrected.',
-            1;
+        THROW 50417, 'A discrepancy is still open. Re-issue the acknowledgement receipt after the item is replaced or the record is corrected.', 1;
 
     DECLARE
         @RequisitionID INT,
         @RequestorUserID INT,
         @IssuedByUserID INT,
-        @ARCode VARCHAR(30);
+        @ARCode VARCHAR(30),
+        @RFCode NVARCHAR(20);
 
     SELECT
         @RequisitionID = RequisitionID,
@@ -1147,73 +1132,38 @@ BEGIN
     FROM dbo.DELIVERIES
     WHERE DeliveryID = @DeliveryID;
 
-    IF EXISTS
-    (
-        SELECT 1
-        FROM dbo.REQUISITION_DETAILS
-        WHERE RequisitionID = @RequisitionID
-          AND Status IN
-          (
-              N'Pending',
-              N'Partially Fulfilled'
-          )
-    )
-        THROW 50404,
-            'All requisition items must be fully allocated before completing the delivery.',
-            1;
+    SET @RFCode = dbo.fn_FormatRequisitionCode(@RequisitionID);
 
     BEGIN TRANSACTION;
 
-    DECLARE @ItemID INT;
-    DECLARE @DetailID INT;
-    DECLARE @Quantity INT;
-    DECLARE @OnHand INT;
-    DECLARE @Reserved INT;
-    DECLARE @ActiveReserved INT;
+    DECLARE @ItemID INT, @DetailID INT, @Quantity INT, @OnHand INT, @Reserved INT, @ActiveReserved INT;
+    DECLARE @ResID INT, @ResQty INT, @RemainingToConsume INT, @Take INT;
 
     DECLARE delivery_items CURSOR LOCAL FAST_FORWARD FOR
-        SELECT
-            di.ItemID,
-            di.RequisitionDetailID,
-            di.Quantity
+        SELECT di.ItemID, di.RequisitionDetailID, di.Quantity
         FROM dbo.DELIVERY_ITEMS di
         WHERE di.DeliveryID = @DeliveryID;
 
     OPEN delivery_items;
-
-    FETCH NEXT FROM delivery_items
-    INTO @ItemID, @DetailID, @Quantity;
+    FETCH NEXT FROM delivery_items INTO @ItemID, @DetailID, @Quantity;
 
     WHILE @@FETCH_STATUS = 0
     BEGIN
-        SELECT
-            @OnHand = QuantityOnHand,
-            @Reserved = QuantityReserved
-        FROM dbo.INVENTORY
+        SELECT @OnHand = QuantityOnHand, @Reserved = QuantityReserved
+        FROM dbo.INVENTORY WITH (UPDLOCK, HOLDLOCK)
         WHERE ItemID = @ItemID;
 
         IF @OnHand IS NULL
-            THROW 50405,
-                'No stock record exists for a delivery item.',
-                1;
+            THROW 50405, 'No stock record exists for a delivery item.', 1;
 
-        SET @ActiveReserved = ISNULL
-        (
-            (
-                SELECT SUM(r.QuantityReserved)
-                FROM dbo.INVENTORY_RESERVATIONS r
-                WHERE r.RequisitionDetailID = @DetailID
-                  AND r.Status = N'Active'
-            ),
-            0
-        );
+        SET @ActiveReserved = ISNULL((
+            SELECT SUM(r.QuantityReserved)
+            FROM dbo.INVENTORY_RESERVATIONS r WITH (UPDLOCK, HOLDLOCK)
+            WHERE r.RequisitionDetailID = @DetailID AND r.Status = N'Active'
+        ), 0);
 
-        IF @ActiveReserved < @Quantity
-           OR @Reserved < @Quantity
-           OR @OnHand < @Quantity
-            THROW 50405,
-                'The reserved stock for a delivery item is no longer available. Correct the record and try again.',
-                1;
+        IF @ActiveReserved < @Quantity OR @Reserved < @Quantity OR @OnHand < @Quantity
+            THROW 50405, 'The reserved stock for a delivery item is no longer available. Correct the record and try again.', 1;
 
         UPDATE dbo.INVENTORY
         SET QuantityOnHand = QuantityOnHand - @Quantity,
@@ -1221,48 +1171,62 @@ BEGIN
             LastUpdated = SYSDATETIME()
         WHERE ItemID = @ItemID;
 
-        SELECT @OnHand = QuantityOnHand
-        FROM dbo.INVENTORY
-        WHERE ItemID = @ItemID;
+        SELECT @OnHand = QuantityOnHand FROM dbo.INVENTORY WHERE ItemID = @ItemID;
 
         INSERT INTO dbo.INVENTORY_LOGS
         (
-            ItemID,
-            UserID,
-            TransactionType,
-            QuantityChange,
-            PreviousQuantity,
-            NewQuantity,
-            ReferenceType,
-            ReferenceID,
-            Remarks,
-            TransactionDate
+            ItemID, UserID, TransactionType, QuantityChange, PreviousQuantity, NewQuantity,
+            ReferenceType, ReferenceID, Remarks, TransactionDate
         )
         VALUES
         (
-            @ItemID,
-            @ActorUserID,
-            N'Stock Out',
-            -@Quantity,
-            @OnHand + @Quantity,
-            @OnHand,
-            N'DELIVERY',
-            @DeliveryID,
-            N'Items issued and delivered (acknowledgement receipt).',
+            @ItemID, @ActorUserID, N'Stock Out', -@Quantity, @OnHand + @Quantity, @OnHand,
+            N'DELIVERY', @DeliveryID,
+            CONCAT(N'Items issued and delivered for ', @RFCode, N' (', @ARCode, N').'),
             SYSDATETIME()
         );
 
-        UPDATE dbo.INVENTORY_RESERVATIONS
-        SET Status = N'Fulfilled'
-        WHERE RequisitionDetailID = @DetailID
-          AND Status = N'Active';
+        SET @RemainingToConsume = @Quantity;
+        DECLARE res_fifo CURSOR LOCAL FAST_FORWARD FOR
+            SELECT r.ReservationID, r.QuantityReserved
+            FROM dbo.INVENTORY_RESERVATIONS r WITH (UPDLOCK, HOLDLOCK)
+            WHERE r.RequisitionDetailID = @DetailID AND r.Status = N'Active'
+            ORDER BY r.ReservationID ASC;
 
-        UPDATE dbo.REQUISITION_DETAILS
-        SET Status = N'Fulfilled'
-        WHERE RequisitionDetailID = @DetailID;
+        OPEN res_fifo;
+        FETCH NEXT FROM res_fifo INTO @ResID, @ResQty;
 
-        FETCH NEXT FROM delivery_items
-        INTO @ItemID, @DetailID, @Quantity;
+        WHILE @@FETCH_STATUS = 0 AND @RemainingToConsume > 0
+        BEGIN
+            IF @RemainingToConsume >= @ResQty
+            BEGIN
+                UPDATE dbo.INVENTORY_RESERVATIONS
+                SET Status = N'Fulfilled'
+                WHERE ReservationID = @ResID;
+
+                SET @RemainingToConsume = @RemainingToConsume - @ResQty;
+            END
+            ELSE
+            BEGIN
+                SET @Take = @RemainingToConsume;
+
+                UPDATE dbo.INVENTORY_RESERVATIONS
+                SET QuantityReserved = @ResQty - @Take
+                WHERE ReservationID = @ResID;
+
+                INSERT INTO dbo.INVENTORY_RESERVATIONS (RequisitionDetailID, QuantityReserved, ReservationDate, Status)
+                VALUES (@DetailID, @Take, SYSDATETIME(), N'Fulfilled');
+
+                SET @RemainingToConsume = 0;
+            END;
+
+            FETCH NEXT FROM res_fifo INTO @ResID, @ResQty;
+        END;
+
+        CLOSE res_fifo;
+        DEALLOCATE res_fifo;
+
+        FETCH NEXT FROM delivery_items INTO @ItemID, @DetailID, @Quantity;
     END;
 
     CLOSE delivery_items;
@@ -1275,72 +1239,76 @@ BEGIN
         ESignatureData = @Signature
     WHERE DeliveryID = @DeliveryID;
 
-    INSERT INTO dbo.DELIVERY_SIGNATURE_HISTORY
-    (
-        DeliveryID,
-        Stage,
-        UserID,
-        SignatureData,
-        SignedAt
-    )
-    VALUES
-    (
-        @DeliveryID,
-        'Received',
-        @ActorUserID,
-        @Signature,
-        SYSDATETIME()
-    );
+    INSERT INTO dbo.DELIVERY_SIGNATURE_HISTORY (DeliveryID, Stage, UserID, SignatureData, SignedAt)
+    VALUES (@DeliveryID, 'Received', @ActorUserID, @Signature, SYSDATETIME());
 
-    UPDATE dbo.REQUISITIONS
-    SET Status = N'Fulfilled'
-    WHERE RequisitionID = @RequisitionID;
+    UPDATE rd
+    SET rd.Status = CASE
+        WHEN ISNULL(doneAr.DoneQty, 0) >= ISNULL(rd.QuantityApproved, rd.QuantityRequested)
+            THEN N'Fulfilled'
+        ELSE N'Partially Fulfilled'
+    END
+    FROM dbo.REQUISITION_DETAILS rd
+    INNER JOIN dbo.DELIVERY_ITEMS di ON di.RequisitionDetailID = rd.RequisitionDetailID
+    OUTER APPLY
+    (
+        SELECT SUM(di2.Quantity) AS DoneQty
+        FROM dbo.DELIVERY_ITEMS di2
+        INNER JOIN dbo.DELIVERIES d2 ON d2.DeliveryID = di2.DeliveryID
+        WHERE d2.RequisitionID = rd.RequisitionID
+          AND d2.Status = N'Completed'
+          AND di2.ItemID = rd.ItemID
+    ) doneAr
+    WHERE di.DeliveryID = @DeliveryID;
+
+    DECLARE @AllDetailsFulfilled BIT = CASE
+        WHEN NOT EXISTS (
+            SELECT 1
+            FROM dbo.REQUISITION_DETAILS rd
+            WHERE rd.RequisitionID = @RequisitionID
+              AND rd.Status NOT IN (N'Fulfilled', N'Cancelled', N'Rejected')
+        ) THEN 1 ELSE 0 END;
+
+    IF @AllDetailsFulfilled = 1
+    BEGIN
+        UPDATE dbo.REQUISITIONS
+        SET Status = N'Fulfilled'
+        WHERE RequisitionID = @RequisitionID;
+
+        INSERT INTO dbo.NOTIFICATIONS
+        (
+            RecipientUserID, NotificationType, Title, Message, RelatedEntityType, RelatedEntityID, IsRead, CreatedAt
+        )
+        VALUES
+        (
+            @RequestorUserID, 'REQUISITION_FULFILLED', 'Requisition fulfilled',
+            CONCAT(@RFCode, ': All requested items have been delivered and your requisition is now fulfilled.'),
+            'REQUISITION', @RequisitionID, 0, SYSDATETIME()
+        );
+    END
+    ELSE
+    BEGIN
+        INSERT INTO dbo.NOTIFICATIONS
+        (
+            RecipientUserID, NotificationType, Title, Message, RelatedEntityType, RelatedEntityID, IsRead, CreatedAt
+        )
+        VALUES
+        (
+            @RequestorUserID, 'DELIVERY_COMPLETED', 'Partial split delivery completed',
+            CONCAT(@ARCode, ' for ', @RFCode, ' was completed. Remaining shortage items stay tracked until delivered.'),
+            'DELIVERY', @DeliveryID, 0, SYSDATETIME()
+        );
+    END;
 
     INSERT INTO dbo.NOTIFICATIONS
     (
-        RecipientUserID,
-        NotificationType,
-        Title,
-        Message,
-        RelatedEntityType,
-        RelatedEntityID,
-        IsRead,
-        CreatedAt
-    )
-    VALUES
-    (
-        @RequestorUserID,
-        'REQUISITION_FULFILLED',
-        'Requisition fulfilled',
-        'Your requested items have been delivered and your requisition is now fulfilled.',
-        'REQUISITION',
-        @RequisitionID,
-        0,
-        SYSDATETIME()
-    );
-
-    /* Notify the issuer / delivery managers that the requestor signed and completed the AR */
-    INSERT INTO dbo.NOTIFICATIONS
-    (
-        RecipientUserID,
-        NotificationType,
-        Title,
-        Message,
-        RelatedEntityType,
-        RelatedEntityID,
-        IsRead,
-        CreatedAt
+        RecipientUserID, NotificationType, Title, Message, RelatedEntityType, RelatedEntityID, IsRead, CreatedAt
     )
     SELECT DISTINCT
         targets.UserID,
         'DELIVERY_COMPLETED',
         'Acknowledgement receipt completed',
-        CONCAT(
-            ISNULL(@ARCode, CONCAT('AR #', @DeliveryID)),
-            ' for requisition #',
-            @RequisitionID,
-            ' was signed and completed.'
-        ),
+        CONCAT(ISNULL(@ARCode, CONCAT('AR #', @DeliveryID)), ' for ', @RFCode, ' was signed and completed.'),
         'DELIVERY',
         @DeliveryID,
         0,
@@ -1352,33 +1320,21 @@ BEGIN
         INNER JOIN dbo.ROLES r ON r.RoleID = u.RoleID AND r.IsActive = 1
         INNER JOIN dbo.ROLE_PERMISSIONS rp ON rp.RoleID = u.RoleID
         INNER JOIN dbo.PERMISSIONS p ON p.PermissionID = rp.PermissionID
-        WHERE u.IsActive = 1
-          AND p.PermissionCode = N'delivery.manage'
+        WHERE u.IsActive = 1 AND p.PermissionCode = N'delivery.manage'
         UNION
-        SELECT @IssuedByUserID
-        WHERE @IssuedByUserID IS NOT NULL
+        SELECT @IssuedByUserID WHERE @IssuedByUserID IS NOT NULL
     ) targets
     WHERE targets.UserID <> @ActorUserID;
 
-    INSERT INTO dbo.USER_AUDIT_LOGS
-    (
-        ActorUserID,
-        TargetUserID,
-        ActionType,
-        Description
-    )
+    INSERT INTO dbo.USER_AUDIT_LOGS (ActorUserID, TargetUserID, ActionType, Description)
     VALUES
     (
         @ActorUserID,
         @RequestorUserID,
         'DELIVERY_COMPLETED',
-        CONCAT
-        (
-            'Acknowledgement receipt #',
-            @DeliveryID,
-            ' signed electronically; requisition #',
-            @RequisitionID,
-            ' fulfilled.'
+        CONCAT(
+            @ARCode, ' signed electronically for ', @RFCode,
+            CASE WHEN @AllDetailsFulfilled = 1 THEN ' (requisition fulfilled).' ELSE ' (partial split delivery).' END
         )
     );
 
@@ -1443,113 +1399,93 @@ BEGIN
     SET XACT_ABORT ON;
 
     IF dbo.fn_DeliveryCanManage(@ActorUserID) = 0
-        THROW 50401,
-            'Only Inventory Staff or Admin can generate acknowledgement receipts.',
-            1;
-
-    IF NOT EXISTS
-    (
-        SELECT 1
-        FROM dbo.REQUISITIONS
-        WHERE RequisitionID = @RequisitionID
-          AND Status = N'Approved'
-    )
-        THROW 50402,
-            'Only an approved requisition can receive an acknowledgement receipt.',
-            1;
-
-    IF EXISTS
-    (
-        SELECT 1
-        FROM dbo.DELIVERIES
-        WHERE RequisitionID = @RequisitionID
-          AND Status IN
-          (
-              N'Generated',
-              N'Issued'
-          )
-    )
-        THROW 50403,
-            'This requisition already has an open acknowledgement receipt.',
-            1;
-
-    IF EXISTS
-    (
-        SELECT 1
-        FROM dbo.REQUISITION_DETAILS
-        WHERE RequisitionID = @RequisitionID
-          AND Status IN
-          (
-              N'Pending',
-              N'Partially Fulfilled'
-          )
-    )
-        THROW 50404,
-            'All requisition items must be fully allocated before generating an acknowledgement receipt.',
-            1;
-
-    IF NOT EXISTS
-    (
-        SELECT 1
-        FROM dbo.REQUISITION_DETAILS
-        WHERE RequisitionID = @RequisitionID
-    )
-        THROW 50405,
-            'This requisition has no items to deliver.',
-            1;
+        THROW 50401, 'Only Inventory Staff or Admin can generate acknowledgement receipts.', 1;
 
     BEGIN TRANSACTION;
 
+    IF NOT EXISTS
+    (
+        SELECT 1
+        FROM dbo.REQUISITIONS WITH (UPDLOCK, HOLDLOCK)
+        WHERE RequisitionID = @RequisitionID
+          AND Status = N'Approved'
+    )
+        THROW 50402, 'Only an approved requisition can receive an acknowledgement receipt.', 1;
+
+    DECLARE @ReadyItems TABLE
+    (
+        RequisitionDetailID INT NOT NULL,
+        ItemID INT NOT NULL,
+        DeliverableQty INT NOT NULL
+    );
+
+    INSERT INTO @ReadyItems (RequisitionDetailID, ItemID, DeliverableQty)
+    SELECT
+        rd.RequisitionDetailID,
+        rd.ItemID,
+        (ISNULL(res.ActiveReserved, 0) - ISNULL(openAr.OpenQty, 0)) AS DeliverableQty
+    FROM dbo.REQUISITION_DETAILS rd WITH (UPDLOCK, HOLDLOCK)
+    OUTER APPLY
+    (
+        SELECT SUM(ir.QuantityReserved) AS ActiveReserved
+        FROM dbo.INVENTORY_RESERVATIONS ir WITH (UPDLOCK, HOLDLOCK)
+        WHERE ir.RequisitionDetailID = rd.RequisitionDetailID
+          AND ir.Status = N'Active'
+    ) res
+    OUTER APPLY
+    (
+        SELECT SUM(di.Quantity) AS OpenQty
+        FROM dbo.DELIVERY_ITEMS di
+        INNER JOIN dbo.DELIVERIES d ON d.DeliveryID = di.DeliveryID
+        WHERE d.RequisitionID = rd.RequisitionID
+          AND d.Status IN (N'Generated', N'Issued')
+          AND di.ItemID = rd.ItemID
+    ) openAr
+    WHERE rd.RequisitionID = @RequisitionID
+      AND rd.Status NOT IN (N'Cancelled', N'Rejected')
+      AND (ISNULL(res.ActiveReserved, 0) - ISNULL(openAr.OpenQty, 0)) > 0;
+
+    IF NOT EXISTS (SELECT 1 FROM @ReadyItems)
+    BEGIN
+        IF EXISTS
+        (
+            SELECT 1
+            FROM dbo.DELIVERIES
+            WHERE RequisitionID = @RequisitionID
+              AND Status IN (N'Generated', N'Issued')
+        )
+            THROW 50403, 'All currently allocated items for this requisition are already in an open acknowledgement receipt.', 1;
+
+        IF EXISTS
+        (
+            SELECT 1
+            FROM dbo.REQUISITION_DETAILS
+            WHERE RequisitionID = @RequisitionID
+              AND Status IN (N'Pending', N'Partially Fulfilled')
+        )
+            THROW 50404, 'No allocated stock is currently ready for delivery; shortage items remain tracked in Purchasing.', 1;
+
+        THROW 50405, 'This requisition has no deliverable allocated items.', 1;
+    END;
+
     DECLARE @MaxNum INT =
     (
-        SELECT MAX
-        (
-            TRY_CAST
-            (
-                SUBSTRING(ARCode, 4, 10) AS INT
-            )
-        )
+        SELECT MAX(TRY_CAST(SUBSTRING(ARCode, 4, 10) AS INT))
         FROM dbo.DELIVERIES
         WHERE ARCode LIKE 'AR-[0-9]%'
     );
 
     DECLARE @ARCode VARCHAR(30) =
-        'AR-' +
-        RIGHT
-        (
-            '0000' +
-            CAST
-            (
-                ISNULL(@MaxNum, 0) + 1 AS VARCHAR(10)
-            ),
-            4
-        );
+        'AR-' + RIGHT('0000' + CAST(ISNULL(@MaxNum, 0) + 1 AS VARCHAR(10)), 4);
 
-    WHILE EXISTS
-    (
-        SELECT 1
-        FROM dbo.DELIVERIES
-        WHERE ARCode = @ARCode
-    )
+    WHILE EXISTS (SELECT 1 FROM dbo.DELIVERIES WHERE ARCode = @ARCode)
     BEGIN
         SET @MaxNum = ISNULL(@MaxNum, 0) + 1;
-
-        SET @ARCode =
-            'AR-' +
-            RIGHT
-            (
-                '0000' +
-                CAST(@MaxNum AS VARCHAR(10)),
-                4
-            );
+        SET @ARCode = 'AR-' + RIGHT('0000' + CAST(@MaxNum AS VARCHAR(10)), 4);
     END;
 
     DECLARE @RequestorUserID INT =
-    (
-        SELECT RequestorUserID
-        FROM dbo.REQUISITIONS
-        WHERE RequisitionID = @RequisitionID
-    );
+        (SELECT RequestorUserID FROM dbo.REQUISITIONS WHERE RequisitionID = @RequisitionID);
 
     INSERT INTO dbo.DELIVERIES
     (
@@ -1581,35 +1517,34 @@ BEGIN
     )
     SELECT
         @DeliveryID,
-        rd.RequisitionDetailID,
-        rd.ItemID,
-        ISNULL
-        (
-            rd.QuantityApproved,
-            rd.QuantityRequested
-        )
-    FROM dbo.REQUISITION_DETAILS rd
-    WHERE rd.RequisitionID = @RequisitionID;
+        RequisitionDetailID,
+        ItemID,
+        DeliverableQty
+    FROM @ReadyItems;
 
-    INSERT INTO dbo.USER_AUDIT_LOGS
-    (
-        ActorUserID,
-        TargetUserID,
-        ActionType,
-        Description
-    )
+    DECLARE @HasRemainingShortage BIT = CASE
+        WHEN EXISTS (
+            SELECT 1
+            FROM dbo.REQUISITION_DETAILS rd
+            OUTER APPLY (SELECT ISNULL(SUM(ir.QuantityReserved), 0) AS ActiveReserved FROM dbo.INVENTORY_RESERVATIONS ir WHERE ir.RequisitionDetailID = rd.RequisitionDetailID AND ir.Status = N'Active') res
+            OUTER APPLY (SELECT ISNULL(SUM(di.Quantity), 0) AS DoneQty FROM dbo.DELIVERY_ITEMS di INNER JOIN dbo.DELIVERIES d ON d.DeliveryID = di.DeliveryID WHERE d.RequisitionID = rd.RequisitionID AND d.Status = N'Completed' AND di.ItemID = rd.ItemID) doneAr
+            WHERE rd.RequisitionID = @RequisitionID
+              AND rd.Status NOT IN (N'Cancelled', N'Rejected')
+              AND (ISNULL(rd.QuantityApproved, rd.QuantityRequested) - res.ActiveReserved - doneAr.DoneQty) > 0
+        ) THEN 1 ELSE 0 END;
+
+    DECLARE @RFCode NVARCHAR(20) = dbo.fn_FormatRequisitionCode(@RequisitionID);
+
+    INSERT INTO dbo.USER_AUDIT_LOGS (ActorUserID, TargetUserID, ActionType, Description)
     VALUES
     (
         @ActorUserID,
         @RequestorUserID,
         'DELIVERY_AR_GENERATED',
-        CONCAT
-        (
-            'Acknowledgement receipt ',
+        CONCAT(
+            CASE WHEN @HasRemainingShortage = 1 THEN 'Split acknowledgement receipt ' ELSE 'Acknowledgement receipt ' END,
             @ARCode,
-            ' generated for requisition #',
-            @RequisitionID,
-            '.'
+            ' generated for ', @RFCode, '.'
         )
     );
 
@@ -1793,79 +1728,139 @@ BEGIN
 
     DECLARE @CanManage BIT = dbo.fn_DeliveryCanManage(@ActorUserID);
 
-    /* Result set 1: fully allocated requisitions (Admin & Inventory Staff only). */
+    /* Result set 1: requisitions with currently allocated deliverable stock
+       (supports both full requisitions and partial split deliveries). */
 
+    ;WITH LineSplit AS
+    (
+        SELECT
+            rd.RequisitionID,
+            rd.RequisitionDetailID,
+            rd.ItemID,
+            i.ItemName,
+            ISNULL(rd.QuantityApproved, rd.QuantityRequested) AS TargetQty,
+            ISNULL(res.ActiveReserved, 0) AS ActiveReserved,
+            ISNULL(openAr.OpenQty, 0) AS OpenARQty,
+            ISNULL(doneAr.DoneQty, 0) AS DeliveredDone,
+            CASE
+                WHEN ISNULL(res.ActiveReserved, 0) - ISNULL(openAr.OpenQty, 0) > 0
+                    THEN ISNULL(res.ActiveReserved, 0) - ISNULL(openAr.OpenQty, 0)
+                ELSE 0
+            END AS DeliverableQty,
+            CASE
+                WHEN ISNULL(rd.QuantityApproved, rd.QuantityRequested)
+                     - ISNULL(res.ActiveReserved, 0)
+                     - ISNULL(doneAr.DoneQty, 0) > 0
+                    THEN ISNULL(rd.QuantityApproved, rd.QuantityRequested)
+                         - ISNULL(res.ActiveReserved, 0)
+                         - ISNULL(doneAr.DoneQty, 0)
+                ELSE 0
+            END AS ShortageQty,
+            eta.ExpectedDate
+        FROM dbo.REQUISITION_DETAILS rd
+        INNER JOIN dbo.REQUISITIONS r ON r.RequisitionID = rd.RequisitionID
+        INNER JOIN dbo.ITEMS i ON i.ItemID = rd.ItemID
+        OUTER APPLY
+        (
+            SELECT SUM(ir.QuantityReserved) AS ActiveReserved
+            FROM dbo.INVENTORY_RESERVATIONS ir
+            WHERE ir.RequisitionDetailID = rd.RequisitionDetailID
+              AND ir.Status = N'Active'
+        ) res
+        OUTER APPLY
+        (
+            SELECT SUM(di.Quantity) AS OpenQty
+            FROM dbo.DELIVERY_ITEMS di
+            INNER JOIN dbo.DELIVERIES d ON d.DeliveryID = di.DeliveryID
+            WHERE d.RequisitionID = rd.RequisitionID
+              AND d.Status IN (N'Generated', N'Issued')
+              AND di.ItemID = rd.ItemID
+        ) openAr
+        OUTER APPLY
+        (
+            SELECT SUM(di.Quantity) AS DoneQty
+            FROM dbo.DELIVERY_ITEMS di
+            INNER JOIN dbo.DELIVERIES d ON d.DeliveryID = di.DeliveryID
+            WHERE d.RequisitionID = rd.RequisitionID
+              AND d.Status = N'Completed'
+              AND di.ItemID = rd.ItemID
+        ) doneAr
+        OUTER APPLY
+        (
+            SELECT TOP (1) t.ExpectedDate
+            FROM dbo.REPLENISHMENT_REQUESTS rr
+            LEFT JOIN dbo.PURCHASE_REQUESTS pr ON pr.RepFID = rr.RepFID
+            LEFT JOIN dbo.PURCHASE_ORDERS po
+                ON (po.PRID = pr.PRID
+                    OR EXISTS (SELECT 1 FROM dbo.PO_PR_Mapping m WHERE m.POID = po.POID AND m.PRID = pr.PRID))
+               AND po.Status NOT IN (N'Rejected', N'Cancelled')
+            LEFT JOIN dbo.PURCHASING_PO_TRACKING t ON t.POID = po.POID
+            WHERE rr.OriginRequisitionID = rd.RequisitionID
+              AND rr.ItemID = rd.ItemID
+              AND rr.Status = N'Pending'
+            ORDER BY po.POID DESC, rr.RepFID DESC
+        ) eta
+        WHERE @CanManage = 1
+          AND r.Status = N'Approved'
+          AND rd.Status NOT IN (N'Cancelled', N'Rejected')
+    )
     SELECT
         r.RequisitionID,
-        CONCAT
-        (
-            reqUser.FirstName,
-            ' ',
-            reqUser.LastName
-        ) AS RequestorName,
+        CONCAT(reqUser.FirstName, N' ', reqUser.LastName) AS RequestorName,
         r.RequestDate,
         r.RequiredDate,
         r.Justification,
         (
-            SELECT STRING_AGG
-            (
-                CONCAT
-                (
-                    i.ItemName,
-                    N' (Qty: ',
-                    CAST
-                    (
-                        ISNULL
-                        (
-                            rd.QuantityApproved,
-                            rd.QuantityRequested
-                        ) AS NVARCHAR(20)
-                    ),
+            SELECT STRING_AGG(
+                CONCAT(ls.ItemName, N' (Qty: ', ls.DeliverableQty, N')'),
+                N'; '
+            ) WITHIN GROUP (ORDER BY ls.RequisitionDetailID)
+            FROM LineSplit ls
+            WHERE ls.RequisitionID = r.RequisitionID
+              AND ls.DeliverableQty > 0
+        ) AS ItemsSummary,
+        (
+            SELECT STRING_AGG(
+                CONCAT(
+                    ls.ItemName,
+                    N' (Short: ', ls.ShortageQty,
+                    CASE
+                        WHEN ls.ExpectedDate IS NOT NULL
+                            THEN CONCAT(N', ETA: ', CONVERT(VARCHAR(10), ls.ExpectedDate, 120))
+                        ELSE N', In Purchasing'
+                    END,
                     N')'
                 ),
                 N'; '
-            )
-            WITHIN GROUP
-            (
-                ORDER BY rd.RequisitionDetailID
-            )
-            FROM dbo.REQUISITION_DETAILS rd
-            INNER JOIN dbo.ITEMS i
-                ON i.ItemID = rd.ItemID
-            WHERE rd.RequisitionID = r.RequisitionID
-        ) AS ItemsSummary
+            ) WITHIN GROUP (ORDER BY ls.RequisitionDetailID)
+            FROM LineSplit ls
+            WHERE ls.RequisitionID = r.RequisitionID
+              AND ls.ShortageQty > 0
+        ) AS PendingItemsSummary,
+        CAST(
+            CASE
+                WHEN EXISTS (SELECT 1 FROM LineSplit ls WHERE ls.RequisitionID = r.RequisitionID AND ls.ShortageQty > 0)
+                  OR EXISTS (SELECT 1 FROM dbo.DELIVERIES d WHERE d.RequisitionID = r.RequisitionID AND d.Status = N'Completed')
+                    THEN 1
+                ELSE 0
+            END AS BIT
+        ) AS IsPartialSplit,
+        (
+            SELECT MIN(ls.ExpectedDate)
+            FROM LineSplit ls
+            WHERE ls.RequisitionID = r.RequisitionID
+              AND ls.ShortageQty > 0
+              AND ls.ExpectedDate IS NOT NULL
+        ) AS NextExpectedDate
     FROM dbo.REQUISITIONS r
-    INNER JOIN dbo.USERS reqUser
-        ON reqUser.UserID = r.RequestorUserID
+    INNER JOIN dbo.USERS reqUser ON reqUser.UserID = r.RequestorUserID
     WHERE @CanManage = 1
       AND r.Status = N'Approved'
-      AND EXISTS
-      (
+      AND EXISTS (
           SELECT 1
-          FROM dbo.REQUISITION_DETAILS rd
-          WHERE rd.RequisitionID = r.RequisitionID
-      )
-      AND NOT EXISTS
-      (
-          SELECT 1
-          FROM dbo.REQUISITION_DETAILS rd
-          WHERE rd.RequisitionID = r.RequisitionID
-            AND rd.Status IN
-            (
-                N'Pending',
-                N'Partially Fulfilled'
-            )
-      )
-      AND NOT EXISTS
-      (
-          SELECT 1
-          FROM dbo.DELIVERIES d
-          WHERE d.RequisitionID = r.RequisitionID
-            AND d.Status IN
-            (
-                N'Generated',
-                N'Issued'
-            )
+          FROM LineSplit ls
+          WHERE ls.RequisitionID = r.RequisitionID
+            AND ls.DeliverableQty > 0
       )
     ORDER BY r.RequestDate;
 
@@ -4140,6 +4135,252 @@ BEGIN
 
     -- Kani nga resultset kay para sa recent stock movements.
     EXEC usp_Inventory_GetLogs @ActorUserID = @ActorUserID;
+
+    -- Kani nga resultset kay para sa requested requisitions ug item breakdown.
+    EXEC dbo.usp_Inventory_GetRequisitions @ActorUserID = @ActorUserID;
+END;
+GO
+
+CREATE PROCEDURE dbo.usp_Inventory_GetRequisitions
+    @ActorUserID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS
+    (
+        SELECT 1
+        FROM dbo.USERS u
+        INNER JOIN dbo.ROLE_PERMISSIONS rp ON rp.RoleID = u.RoleID
+        INNER JOIN dbo.PERMISSIONS p ON p.PermissionID = rp.PermissionID
+        WHERE u.UserID = @ActorUserID
+          AND u.IsActive = 1
+          AND p.PermissionCode = N'inventory.view'
+    )
+        THROW 50329, 'You do not have permission to view inventory.', 1;
+
+    ;WITH DetailProgress AS
+    (
+        SELECT
+            rd.RequisitionDetailID,
+            rd.RequisitionID,
+            rd.ItemID,
+            i.ItemCode,
+            i.ItemName,
+            i.UnitOfMeasure,
+            rd.QuantityRequested,
+            ISNULL(rd.QuantityApproved, rd.QuantityRequested) AS TargetQuantity,
+            rd.QuantityApproved,
+            rd.Status AS DetailStatus,
+            r.Status AS RequisitionStatus,
+            ISNULL(res.ActiveReserved, 0) AS QuantityReserved,
+            ISNULL(del.DeliveredDone, 0) AS QuantityDelivered,
+            CASE
+                WHEN r.Status IN (N'Rejected', N'Cancelled')
+                     OR rd.Status IN (N'Rejected', N'Cancelled')
+                    THEN 0
+                WHEN r.Status = N'Pending'
+                    THEN 0
+                WHEN ISNULL(rd.QuantityApproved, rd.QuantityRequested)
+                     - ISNULL(res.ActiveReserved, 0)
+                     - ISNULL(del.DeliveredDone, 0) > 0
+                    THEN ISNULL(rd.QuantityApproved, rd.QuantityRequested)
+                         - ISNULL(res.ActiveReserved, 0)
+                         - ISNULL(del.DeliveredDone, 0)
+                ELSE 0
+            END AS QuantityShortage,
+            repf.RepFID,
+            repf.Status AS RepFStatus,
+            repf.POID,
+            repf.POStatus,
+            repf.ExpectedDeliveryDate
+        FROM dbo.REQUISITION_DETAILS rd
+        INNER JOIN dbo.REQUISITIONS r
+            ON r.RequisitionID = rd.RequisitionID
+        INNER JOIN dbo.ITEMS i
+            ON i.ItemID = rd.ItemID
+        OUTER APPLY
+        (
+            SELECT SUM(ir.QuantityReserved) AS ActiveReserved
+            FROM dbo.INVENTORY_RESERVATIONS ir
+            WHERE ir.RequisitionDetailID = rd.RequisitionDetailID
+              AND ir.Status = N'Active'
+        ) res
+        OUTER APPLY
+        (
+            SELECT SUM(di.Quantity) AS DeliveredDone
+            FROM dbo.DELIVERY_ITEMS di
+            INNER JOIN dbo.DELIVERIES d ON d.DeliveryID = di.DeliveryID
+            WHERE d.RequisitionID = rd.RequisitionID
+              AND d.Status = N'Completed'
+              AND di.ItemID = rd.ItemID
+        ) del
+        OUTER APPLY
+        (
+            SELECT TOP (1)
+                rr.RepFID,
+                rr.Status,
+                po.POID,
+                po.Status AS POStatus,
+                t.ExpectedDate AS ExpectedDeliveryDate
+            FROM dbo.REPLENISHMENT_REQUESTS rr
+            LEFT JOIN dbo.PURCHASE_REQUESTS pr ON pr.RepFID = rr.RepFID
+            LEFT JOIN dbo.PURCHASE_ORDERS po
+                ON (po.PRID = pr.PRID
+                    OR EXISTS (SELECT 1 FROM dbo.PO_PR_Mapping m WHERE m.POID = po.POID AND m.PRID = pr.PRID))
+               AND po.Status NOT IN (N'Rejected', N'Cancelled')
+            LEFT JOIN dbo.PURCHASING_PO_TRACKING t ON t.POID = po.POID
+            WHERE rr.OriginRequisitionID = rd.RequisitionID
+              AND rr.ItemID = rd.ItemID
+              AND rr.Status <> N'Cancelled'
+            ORDER BY
+                CASE WHEN rr.Status = N'Pending' THEN 0 ELSE 1 END,
+                rr.RepFID DESC,
+                po.POID DESC
+        ) repf
+    )
+    SELECT
+        r.RequisitionID,
+        dbo.fn_FormatRequisitionCode(r.RequisitionID) AS RFCode,
+        LTRIM(RTRIM(CONCAT(req.FirstName, N' ', req.LastName))) AS RequestorName,
+        reqRole.RoleName AS RequestorRole,
+        CASE
+            WHEN ap.UserID IS NOT NULL
+                THEN LTRIM(RTRIM(CONCAT(ap.FirstName, N' ', ap.LastName)))
+            ELSE N'—'
+        END AS ApproverName,
+        r.RequestDate,
+        r.RequiredDate,
+        r.ApprovedDate,
+        r.Status,
+        CASE
+            WHEN r.Status = N'Pending' THEN N'Pending Approval'
+            WHEN r.Status = N'Rejected' THEN N'Rejected'
+            WHEN r.Status = N'Cancelled' THEN N'Cancelled'
+            WHEN r.Status = N'Fulfilled' THEN N'Fulfilled'
+            WHEN ISNULL(agg.TotalReserved, 0) > 0 AND ISNULL(agg.TotalShortage, 0) > 0
+                THEN N'Split Delivery Ready (Partial Stock)'
+            WHEN ISNULL(agg.TotalReserved, 0) > 0 AND ISNULL(agg.TotalShortage, 0) = 0
+                THEN N'Allocated & Ready for Delivery'
+            WHEN ISNULL(agg.TotalDelivered, 0) > 0 AND ISNULL(agg.TotalShortage, 0) > 0
+                THEN N'Partially Delivered (Awaiting Restock)'
+            WHEN ISNULL(agg.TotalShortage, 0) > 0
+                THEN N'Awaiting Procurement'
+            ELSE r.Status
+        END AS FulfillmentState,
+        r.Justification,
+        r.RejectionReason,
+        ISNULL(agg.TotalRequested, 0) AS TotalRequested,
+        ISNULL(agg.TotalApproved, 0) AS TotalApproved,
+        ISNULL(agg.TotalReserved, 0) AS TotalReserved,
+        ISNULL(agg.TotalDelivered, 0) AS TotalDelivered,
+        ISNULL(agg.TotalShortage, 0) AS TotalShortage,
+        agg.NextExpectedDeliveryDate,
+        agg.ItemsSummary
+    FROM dbo.REQUISITIONS r
+    INNER JOIN dbo.USERS req ON req.UserID = r.RequestorUserID
+    INNER JOIN dbo.ROLES reqRole ON reqRole.RoleID = req.RoleID
+    LEFT JOIN dbo.USERS ap ON ap.UserID = r.DepartmentHeadUserID
+    OUTER APPLY
+    (
+        SELECT
+            SUM(dp.QuantityRequested) AS TotalRequested,
+            SUM(ISNULL(dp.QuantityApproved, 0)) AS TotalApproved,
+            SUM(dp.QuantityReserved) AS TotalReserved,
+            SUM(dp.QuantityDelivered) AS TotalDelivered,
+            SUM(dp.QuantityShortage) AS TotalShortage,
+            MIN(CASE WHEN dp.QuantityShortage > 0 THEN dp.ExpectedDeliveryDate ELSE NULL END) AS NextExpectedDeliveryDate,
+            STRING_AGG(
+                CONCAT(dp.ItemName, N' (Req: ', dp.QuantityRequested, N')'),
+                N'; '
+            ) WITHIN GROUP (ORDER BY dp.RequisitionDetailID) AS ItemsSummary
+        FROM DetailProgress dp
+        WHERE dp.RequisitionID = r.RequisitionID
+    ) agg
+    ORDER BY
+        CASE
+            WHEN r.Status = N'Approved' AND ISNULL(agg.TotalReserved, 0) > 0 THEN 0
+            WHEN r.Status = N'Approved' THEN 1
+            WHEN r.Status = N'Pending' THEN 2
+            ELSE 3
+        END,
+        r.RequiredDate ASC,
+        r.RequisitionID DESC;
+
+    SELECT
+        rd.RequisitionID,
+        rd.RequisitionDetailID,
+        rd.ItemID,
+        i.ItemCode,
+        i.ItemName,
+        i.UnitOfMeasure,
+        rd.QuantityRequested,
+        rd.QuantityApproved,
+        ISNULL(res.ActiveReserved, 0) AS QuantityReserved,
+        ISNULL(del.DeliveredDone, 0) AS QuantityDelivered,
+        CASE
+            WHEN r.Status IN (N'Rejected', N'Cancelled')
+                 OR rd.Status IN (N'Rejected', N'Cancelled')
+                THEN 0
+            WHEN r.Status = N'Pending'
+                THEN 0
+            WHEN ISNULL(rd.QuantityApproved, rd.QuantityRequested)
+                 - ISNULL(res.ActiveReserved, 0)
+                 - ISNULL(del.DeliveredDone, 0) > 0
+                THEN ISNULL(rd.QuantityApproved, rd.QuantityRequested)
+                     - ISNULL(res.ActiveReserved, 0)
+                     - ISNULL(del.DeliveredDone, 0)
+            ELSE 0
+        END AS QuantityShortage,
+        rd.Status AS DetailStatus,
+        repf.RepFID,
+        repf.Status AS RepFStatus,
+        repf.POID,
+        repf.POStatus,
+        repf.ExpectedDeliveryDate
+    FROM dbo.REQUISITION_DETAILS rd
+    INNER JOIN dbo.REQUISITIONS r ON r.RequisitionID = rd.RequisitionID
+    INNER JOIN dbo.ITEMS i ON i.ItemID = rd.ItemID
+    OUTER APPLY
+    (
+        SELECT SUM(ir.QuantityReserved) AS ActiveReserved
+        FROM dbo.INVENTORY_RESERVATIONS ir
+        WHERE ir.RequisitionDetailID = rd.RequisitionDetailID
+          AND ir.Status = N'Active'
+    ) res
+    OUTER APPLY
+    (
+        SELECT SUM(di.Quantity) AS DeliveredDone
+        FROM dbo.DELIVERY_ITEMS di
+        INNER JOIN dbo.DELIVERIES d ON d.DeliveryID = di.DeliveryID
+        WHERE d.RequisitionID = rd.RequisitionID
+          AND d.Status = N'Completed'
+          AND di.ItemID = rd.ItemID
+    ) del
+    OUTER APPLY
+    (
+        SELECT TOP (1)
+            rr.RepFID,
+            rr.Status,
+            po.POID,
+            po.Status AS POStatus,
+            t.ExpectedDate AS ExpectedDeliveryDate
+        FROM dbo.REPLENISHMENT_REQUESTS rr
+        LEFT JOIN dbo.PURCHASE_REQUESTS pr ON pr.RepFID = rr.RepFID
+        LEFT JOIN dbo.PURCHASE_ORDERS po
+            ON (po.PRID = pr.PRID
+                OR EXISTS (SELECT 1 FROM dbo.PO_PR_Mapping m WHERE m.POID = po.POID AND m.PRID = pr.PRID))
+           AND po.Status NOT IN (N'Rejected', N'Cancelled')
+        LEFT JOIN dbo.PURCHASING_PO_TRACKING t ON t.POID = po.POID
+        WHERE rr.OriginRequisitionID = rd.RequisitionID
+          AND rr.ItemID = rd.ItemID
+          AND rr.Status <> N'Cancelled'
+        ORDER BY
+            CASE WHEN rr.Status = N'Pending' THEN 0 ELSE 1 END,
+            rr.RepFID DESC,
+            po.POID DESC
+    ) repf
+    ORDER BY rd.RequisitionID DESC, rd.RequisitionDetailID ASC;
 END;
 GO
 
@@ -4502,6 +4743,7 @@ BEGIN
     DECLARE @RequestorUserID INT = @ActorUserID;
     DECLARE @RequisitionDetailID INT = NULL;
     DECLARE @RemainingQty INT = @QuantityRequested;
+    DECLARE @RFCode NVARCHAR(20) = dbo.fn_FormatRequisitionCode(@RequisitionID);
 
     IF @RequisitionID IS NOT NULL
     BEGIN
@@ -4522,16 +4764,25 @@ BEGIN
         IF @RequisitionDetailID IS NULL
             THROW 50319, 'The requisition does not include this item or it is already fulfilled.', 1;
 
-        DECLARE @AlreadyReserved INT = ISNULL((
-            SELECT SUM(r.QuantityReserved)
-            FROM dbo.INVENTORY_RESERVATIONS r
-            WHERE r.RequisitionDetailID = @RequisitionDetailID AND r.Status = 'Active'
-        ), 0);
+        DECLARE @AlreadySatisfied INT =
+            ISNULL((
+                SELECT SUM(r.QuantityReserved)
+                FROM dbo.INVENTORY_RESERVATIONS r
+                WHERE r.RequisitionDetailID = @RequisitionDetailID AND r.Status = 'Active'
+            ), 0)
+            + ISNULL((
+                SELECT SUM(di.Quantity)
+                FROM dbo.DELIVERY_ITEMS di
+                INNER JOIN dbo.DELIVERIES d ON d.DeliveryID = di.DeliveryID
+                WHERE d.RequisitionID = @RequisitionID
+                  AND d.Status = N'Completed'
+                  AND di.ItemID = @ItemID
+            ), 0);
 
-        SET @RemainingQty = @RemainingQty - @AlreadyReserved;
+        SET @RemainingQty = @RemainingQty - @AlreadySatisfied;
 
         IF @RemainingQty <= 0
-            THROW 50328, 'This requisition item is already fully reserved.', 1;
+            THROW 50328, 'This requisition item is already fully reserved or delivered.', 1;
     END;
 
     BEGIN TRANSACTION;
@@ -4551,7 +4802,7 @@ BEGIN
                 CASE WHEN @RequisitionID IS NULL THEN 'MANUAL' ELSE 'REQUISITION' END, @RequisitionID,
                 CASE WHEN @RequisitionID IS NULL
                      THEN CONCAT('Stock reserved for issuance: ', @RemainingQty, ' unit(s).')
-                     ELSE N'Stock reserved for approved requisition.'
+                     ELSE CONCAT('Stock reserved for ', @RFCode, '.')
                 END, SYSDATETIME());
 
         IF @RequisitionDetailID IS NOT NULL
@@ -4566,7 +4817,10 @@ BEGIN
 
         INSERT INTO dbo.NOTIFICATIONS (RecipientUserID, NotificationType, Title, Message, RelatedEntityType, RelatedEntityID, IsRead, CreatedAt)
         VALUES (@RequestorUserID, 'STOCK_RESERVED', 'Stock reserved',
-                'Your requested item has been reserved and is ready for delivery.',
+                CASE WHEN @RFCode IS NOT NULL
+                     THEN CONCAT(@RFCode, ': Your requested item has been reserved and is ready for delivery.')
+                     ELSE N'Your requested item has been reserved and is ready for delivery.'
+                END,
                 'REQUISITION', @RequisitionID, 0, SYSDATETIME());
 
         COMMIT TRANSACTION;
@@ -4644,9 +4898,9 @@ BEGIN
     INSERT INTO dbo.NOTIFICATIONS (RecipientUserID, NotificationType, Title, Message, RelatedEntityType, RelatedEntityID, IsRead, CreatedAt)
     VALUES (@RequestorUserID, 'STOCK_SHORTAGE', 'Stock shortage on request',
             CONCAT(
-                CASE WHEN @RequisitionID IS NOT NULL
-                     THEN CONCAT('Requisition #', @RequisitionID, ': ')
-                     ELSE ''
+                CASE WHEN @RFCode IS NOT NULL
+                     THEN CONCAT(@RFCode, ': ')
+                     ELSE N''
                 END,
                 'Only part of your request is available. A replenishment request was generated. Estimated restock date: ',
                 CONVERT(VARCHAR(10), @Estimate, 120), '.'),
@@ -4777,36 +5031,43 @@ BEGIN
     --   (b) Approved requisition details nga Pending ug WALAY Active
     --       reservation (zero-stock case; ang CK_RESERVATIONS_Quantity
     --       wala motugot og 0, mao nga wala'y row ang gihimo sa Issue).
+    DECLARE @WaitRFCode NVARCHAR(20);
+
     DECLARE waitingCursor CURSOR LOCAL FAST_FORWARD FOR
-        SELECT w.ReservationID, w.RequisitionDetailID, w.RequisitionID,
-               w.QuantityNeeded, w.RequestorUserID
-        FROM (
-        SELECT r.ReservationID, r.RequisitionDetailID, rd.RequisitionID,
-               (ISNULL(rd.QuantityApproved, rd.QuantityRequested) - r.QuantityReserved) AS QuantityNeeded,
-               req.RequestorUserID, req.RequestDate AS SortDate,
-               CASE WHEN rd.RequisitionID = @OriginRequisitionID THEN 0 ELSE 1 END AS PriorityRank
-        FROM INVENTORY_RESERVATIONS r
-        INNER JOIN REQUISITION_DETAILS rd ON rd.RequisitionDetailID = r.RequisitionDetailID
-        INNER JOIN REQUISITIONS req ON req.RequisitionID = rd.RequisitionID
-        INNER JOIN ITEMS i ON i.ItemID = rd.ItemID
-        WHERE i.ItemID = @ItemID
-          AND r.Status = 'Active'
-          AND (ISNULL(rd.QuantityApproved, rd.QuantityRequested) - r.QuantityReserved) > 0
-        UNION ALL
-        SELECT CAST(NULL AS INT), rd.RequisitionDetailID, rd.RequisitionID,
-               ISNULL(rd.QuantityApproved, rd.QuantityRequested),
-               req.RequestorUserID, req.RequestDate,
-               CASE WHEN rd.RequisitionID = @OriginRequisitionID THEN 0 ELSE 1 END
-        FROM REQUISITION_DETAILS rd
-        INNER JOIN REQUISITIONS req ON req.RequisitionID = rd.RequisitionID
+        SELECT
+            res.FirstActiveResID,
+            rd.RequisitionDetailID,
+            rd.RequisitionID,
+            (ISNULL(rd.QuantityApproved, rd.QuantityRequested) - ISNULL(res.ActiveReserved, 0) - ISNULL(del.DeliveredDone, 0)) AS QuantityNeeded,
+            req.RequestorUserID
+        FROM dbo.REQUISITION_DETAILS rd
+        INNER JOIN dbo.REQUISITIONS req ON req.RequisitionID = rd.RequisitionID
+        OUTER APPLY
+        (
+            SELECT
+                MIN(r.ReservationID) AS FirstActiveResID,
+                ISNULL(SUM(r.QuantityReserved), 0) AS ActiveReserved
+            FROM dbo.INVENTORY_RESERVATIONS r
+            WHERE r.RequisitionDetailID = rd.RequisitionDetailID
+              AND r.Status = N'Active'
+        ) res
+        OUTER APPLY
+        (
+            SELECT ISNULL(SUM(di.Quantity), 0) AS DeliveredDone
+            FROM dbo.DELIVERY_ITEMS di
+            INNER JOIN dbo.DELIVERIES d ON d.DeliveryID = di.DeliveryID
+            WHERE d.RequisitionID = rd.RequisitionID
+              AND d.Status = N'Completed'
+              AND di.ItemID = rd.ItemID
+        ) del
         WHERE rd.ItemID = @ItemID
-          AND req.Status = 'Approved'
-          AND rd.Status = 'Pending'
-          AND NOT EXISTS (SELECT 1 FROM INVENTORY_RESERVATIONS x
-                          WHERE x.RequisitionDetailID = rd.RequisitionDetailID
-                            AND x.Status = 'Active')
-        ) AS w
-        ORDER BY w.PriorityRank, w.SortDate, w.RequisitionDetailID;
+          AND req.Status = N'Approved'
+          AND rd.Status IN (N'Pending', N'Partially Fulfilled', N'Approved')
+          AND (ISNULL(rd.QuantityApproved, rd.QuantityRequested) - ISNULL(res.ActiveReserved, 0) - ISNULL(del.DeliveredDone, 0)) > 0
+        ORDER BY
+            CASE WHEN rd.RequisitionID = @OriginRequisitionID THEN 0 ELSE 1 END,
+            req.RequestDate,
+            rd.RequisitionDetailID;
 
     OPEN waitingCursor;
     FETCH NEXT FROM waitingCursor INTO @ReservationID, @ReservationDetailID, @ReservationRequisitionID, @ShortageQty, @RequestorUserID;
@@ -4820,9 +5081,8 @@ BEGIN
             BREAK;
 
         DECLARE @AllocateQty INT = CASE WHEN @AvailableNow < @ShortageQty THEN @AvailableNow ELSE @ShortageQty END;
+        SET @WaitRFCode = dbo.fn_FormatRequisitionCode(@ReservationRequisitionID);
 
-        -- Kani nga branch: bag-ong reservation row kung wala pa (zero-stock
-        -- case), kung naa na, i-dugang lang ang QuantityReserved.
         IF @ReservationID IS NULL
             INSERT INTO INVENTORY_RESERVATIONS (RequisitionDetailID, QuantityReserved, ReservationDate, Status)
             VALUES (@ReservationDetailID, @AllocateQty, SYSDATETIME(), 'Active');
@@ -4835,22 +5095,38 @@ BEGIN
         SET QuantityReserved = QuantityReserved + @AllocateQty, LastUpdated = SYSDATETIME()
         WHERE ItemID = @ItemID;
 
-        -- Kani nga update kay para sa detail status: approved kung kompleto na.
         UPDATE REQUISITION_DETAILS
-        SET Status = CASE WHEN (@ShortageQty - @AllocateQty) = 0 THEN 'Approved' ELSE 'Partially Fulfilled' END
+        SET Status = CASE WHEN (@ShortageQty - @AllocateQty) = 0 THEN N'Approved' ELSE N'Partially Fulfilled' END
         WHERE RequisitionDetailID = @ReservationDetailID;
 
-        -- Kani nga notification kay para sa requester: allocated ug ready
-        -- for delivery. Ang requisition ID kay apil na sa message para
-        -- klaro kung asa nga request gi-allocate ang nadawat nga stock.
         INSERT INTO NOTIFICATIONS (RecipientUserID, NotificationType, Title, Message, RelatedEntityType, RelatedEntityID, IsRead, CreatedAt)
         VALUES (@RequestorUserID, 'STOCK_ALLOCATED', 'Stock allocated to your request',
-                CONCAT('Received stock was allocated to requisition #', @ReservationRequisitionID,
+                CONCAT('Received stock was allocated to ', @WaitRFCode,
                        ' (', @AllocateQty, ' unit(s)). It is ready for delivery.'),
                 'REQUISITION', @ReservationRequisitionID, 0, SYSDATETIME());
 
+        INSERT INTO NOTIFICATIONS (RecipientUserID, NotificationType, Title, Message, RelatedEntityType, RelatedEntityID, IsRead, CreatedAt)
+        SELECT DISTINCT u.UserID, N'REQUISITION_ALLOCATED', N'Requisition ready for delivery',
+               CONCAT(@WaitRFCode, N' now has allocated items ready for acknowledgement receipt generation in Delivery.'),
+               N'REQUISITION', @ReservationRequisitionID, 0, SYSDATETIME()
+        FROM dbo.USERS u
+        INNER JOIN dbo.ROLES ro ON ro.RoleID = u.RoleID AND ro.IsActive = 1
+        INNER JOIN dbo.ROLE_PERMISSIONS rp ON rp.RoleID = ro.RoleID
+        INNER JOIN dbo.PERMISSIONS p ON p.PermissionID = rp.PermissionID
+        WHERE u.IsActive = 1
+          AND u.UserID <> @RequestorUserID
+          AND p.PermissionCode = N'delivery.manage'
+          AND NOT EXISTS (
+              SELECT 1 FROM dbo.NOTIFICATIONS n
+              WHERE n.RecipientUserID = u.UserID
+                AND n.NotificationType = N'REQUISITION_ALLOCATED'
+                AND n.RelatedEntityType = N'REQUISITION'
+                AND n.RelatedEntityID = @ReservationRequisitionID
+                AND n.IsRead = 0
+          );
+
         FETCH NEXT FROM waitingCursor INTO @ReservationID, @ReservationDetailID, @ReservationRequisitionID, @ShortageQty, @RequestorUserID;
-    END
+    END;
 
     CLOSE waitingCursor;
     DEALLOCATE waitingCursor;
@@ -5693,7 +5969,10 @@ BEGIN
         INNER JOIN dbo.PERMISSIONS p ON p.PermissionID = rp.PermissionID
         WHERE u.UserID = @ActorUserID
           AND u.IsActive = 1
-          AND p.PermissionCode IN (N'purchasing.manage', N'requisitions.approve')
+          AND (
+              p.PermissionCode IN (N'purchasing.manage', N'requisitions.approve')
+              OR (@EmailType = N'REPLACEMENT_REQUEST' AND p.PermissionCode = N'receiving.manage')
+          )
     )
         THROW 50550,
             'You do not have permission to send supplier emails.',
@@ -6079,7 +6358,7 @@ BEGIN
             ON p.PermissionID = rp.PermissionID
         WHERE u.UserID = @ActorUserID
           AND u.IsActive = 1
-          AND p.PermissionCode IN ('purchasing.view', 'purchasing.manage')
+          AND p.PermissionCode IN ('purchasing.view', 'purchasing.manage', 'receiving.view', 'receiving.manage')
     )
         THROW 50601,
             'You do not have permission to print purchase orders.',
@@ -6202,7 +6481,7 @@ BEGIN
             ON p.PermissionID = rp.PermissionID
         WHERE u.UserID = @ActorUserID
           AND u.IsActive = 1
-          AND p.PermissionCode IN ('purchasing.view', 'purchasing.manage')
+          AND p.PermissionCode IN ('purchasing.view', 'purchasing.manage', 'receiving.view', 'receiving.manage')
     )
         THROW 50605,
             'You do not have permission to print return slips.',
@@ -6825,6 +7104,21 @@ BEGIN
             THROW 50501,
                 'Settings management permission is required to configure the budget.',
                 1;
+    END
+    ELSE IF @Action IN ('RecordDR', 'ReplacementSent')
+    BEGIN
+        IF @Manage = 0
+           AND NOT EXISTS (
+               SELECT 1
+               FROM dbo.USERS u
+               INNER JOIN dbo.ROLES r ON r.RoleID = u.RoleID AND r.IsActive = 1
+               INNER JOIN dbo.ROLE_PERMISSIONS rp ON rp.RoleID = u.RoleID
+               INNER JOIN dbo.PERMISSIONS p ON p.PermissionID = rp.PermissionID
+               WHERE u.UserID = @ActorUserID
+                 AND u.IsActive = 1
+                 AND p.PermissionCode = N'receiving.manage'
+           )
+            THROW 50501, 'Receiving or Purchasing management permission is required.', 1;
     END
     ELSE IF @Manage = 0
         THROW 50501,
@@ -7850,7 +8144,11 @@ GO
 CREATE   PROCEDURE dbo.usp_PurchasingWorkspace_ActionWithDeliveryReference
     @ActorUserID INT,
     @Action VARCHAR(30),
-    @Payload NVARCHAR(MAX)
+    @Payload NVARCHAR(MAX),
+    @SuppressResultSelect BIT = 0,
+    @OutID INT = NULL OUTPUT,
+    @OutMessage NVARCHAR(300) = NULL OUTPUT,
+    @OutDeliveryReference NVARCHAR(100) = NULL OUTPUT
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -7883,10 +8181,10 @@ BEGIN
         WHERE u.UserID = @ActorUserID
           AND u.IsActive = 1
           AND r.IsActive = 1
-          AND p.PermissionCode = N'purchasing.manage'
+          AND p.PermissionCode IN (N'receiving.manage', N'purchasing.manage')
     )
         THROW 50621,
-            'Purchasing management permission is required.', 1;
+            'Receiving or Purchasing management permission is required.', 1;
 
     DECLARE @LockResult INT;
     DECLARE @ReferenceNumber BIGINT;
@@ -7958,13 +8256,20 @@ BEGIN
             THROW 50623,
                 'The delivery operation returned no confirmation.', 1;
 
+        SELECT TOP (1)
+            @OutID = ID,
+            @OutMessage = Message,
+            @OutDeliveryReference = @DeliveryReference
+        FROM @Result;
+
         COMMIT TRANSACTION;
 
-        SELECT
-            ID,
-            Message,
-            @DeliveryReference AS DeliveryReference
-        FROM @Result;
+        IF ISNULL(@SuppressResultSelect, 0) = 0
+            SELECT
+                ID,
+                Message,
+                @DeliveryReference AS DeliveryReference
+            FROM @Result;
     END TRY
     BEGIN CATCH
         IF XACT_STATE() <> 0
@@ -8061,7 +8366,17 @@ BEGIN
     ELSE IF @Action = 'RecordDR'
     BEGIN
         IF @Manage = 0
-            THROW 50501, 'Purchasing management permission is required.', 1;
+           AND NOT EXISTS (
+               SELECT 1
+               FROM dbo.USERS u
+               INNER JOIN dbo.ROLES r ON r.RoleID = u.RoleID AND r.IsActive = 1
+               INNER JOIN dbo.ROLE_PERMISSIONS rp ON rp.RoleID = u.RoleID
+               INNER JOIN dbo.PERMISSIONS p ON p.PermissionID = rp.PermissionID
+               WHERE u.UserID = @ActorUserID
+                 AND u.IsActive = 1
+                 AND p.PermissionCode = N'receiving.manage'
+           )
+            THROW 50501, 'Receiving or Purchasing management permission is required.', 1;
     END;
 
     BEGIN TRY
@@ -8288,7 +8603,12 @@ BEGIN
                (
                    SELECT 1 FROM dbo.REQUISITION_DETAILS
                    WHERE RequisitionID = @RequisitionID
-                     AND Status = 'Approved'
+                     AND Status IN ('Approved', 'Fulfilled')
+               )
+               AND NOT EXISTS
+               (
+                   SELECT 1 FROM dbo.DELIVERIES
+                   WHERE RequisitionID = @RequisitionID
                )
             BEGIN
                 EXEC dbo.usp_Requisition_ReleaseForRevision
@@ -8314,24 +8634,14 @@ BEGIN
         END
         ELSE IF @Action = 'RecordDR'
         BEGIN
-            DECLARE @RecordResult TABLE
-            (
-                ID INT,
-                Message NVARCHAR(300),
-                DeliveryReference NVARCHAR(100)
-            );
-
-            INSERT INTO @RecordResult (ID, Message, DeliveryReference)
             EXEC dbo.usp_PurchasingWorkspace_ActionWithDeliveryReference
                 @ActorUserID = @ActorUserID,
                 @Action = @Action,
-                @Payload = @Payload;
-
-            SELECT
-                @DRID = ID,
-                @Message = Message,
-                @DeliveryReference = DeliveryReference
-            FROM @RecordResult;
+                @Payload = @Payload,
+                @SuppressResultSelect = 1,
+                @OutID = @DRID OUTPUT,
+                @OutMessage = @Message OUTPUT,
+                @OutDeliveryReference = @DeliveryReference OUTPUT;
 
             IF @DRID IS NOT NULL
                AND EXISTS
@@ -8346,14 +8656,12 @@ BEGIN
                     @ActorUserID = @ActorUserID,
                     @DRID = @DRID;
 
-                UPDATE @RecordResult
-                SET Message = N'DR recorded and accepted items were added to stock.'
-                WHERE ID = @DRID;
+                SET @Message = N'DR recorded and accepted items were added to stock.';
             END;
 
             COMMIT TRANSACTION;
 
-            SELECT ID, Message, DeliveryReference FROM @RecordResult;
+            SELECT @DRID AS ID, @Message AS Message, @DeliveryReference AS DeliveryReference;
             RETURN;
         END
         ELSE
@@ -8934,6 +9242,75 @@ BEGIN
         ON s.SupplierID = po.SupplierID
     WHERE @IsStaff = 0
     ORDER BY f.FollowupID DESC;
+END;
+GO
+
+CREATE PROCEDURE dbo.usp_Receiving_GetDeliveryCheckData
+    @ActorUserID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS
+    (
+        SELECT 1
+        FROM dbo.USERS u
+        INNER JOIN dbo.ROLE_PERMISSIONS rp ON rp.RoleID = u.RoleID
+        INNER JOIN dbo.PERMISSIONS p ON p.PermissionID = rp.PermissionID
+        WHERE u.UserID = @ActorUserID
+          AND u.IsActive = 1
+          AND p.PermissionCode IN (N'receiving.view', N'receiving.manage')
+    )
+        THROW 50530, 'Receiving permission is required.', 1;
+
+    SELECT
+        v.POID,
+        v.PRID,
+        v.RepFID,
+        v.OriginRequisitionID,
+        dbo.fn_FormatRequisitionCode(v.OriginRequisitionID) AS OriginRFCode,
+        v.ItemID,
+        v.ItemCode,
+        v.ItemName,
+        v.SupplierID,
+        v.SupplierName,
+        v.SupplierEmail,
+        v.QuantityOrdered,
+        v.AcceptedQuantity,
+        v.StockedQuantity,
+        v.OutstandingQuantity,
+        v.Status,
+        v.ExpectedDate
+    FROM dbo.vw_PurchasingWorkspacePO v
+    WHERE v.Status IN (N'Sent to Supplier', N'Partially Delivered')
+      AND v.OutstandingQuantity > 0
+    ORDER BY v.POID DESC;
+
+    SELECT
+        dr.DRID,
+        dr.POID,
+        tr.SupplierDRNumber,
+        dr.DeliveryDate,
+        dr.Status,
+        dr.Notes,
+        ISNULL(d.QuantityDelivered, 0) AS QuantityDelivered,
+        ISNULL(d.QuantityAccepted, 0) AS QuantityAccepted,
+        ISNULL(d.QuantityRejected, 0) AS QuantityRejected,
+        rm.RMID,
+        ISNULL(rm.InventoryUpdated, CAST(0 AS BIT)) AS InventoryUpdated,
+        tr.ReplacementRequestedAt,
+        v.ItemCode,
+        v.ItemName,
+        v.SupplierName,
+        v.SupplierEmail,
+        ISNULL(v.OutstandingQuantity, 0) AS POOutstandingQuantity,
+        v.Status AS POStatus
+    FROM dbo.DELIVERY_RECEIPTS dr
+    LEFT JOIN dbo.PURCHASING_DR_TRACKING tr ON tr.DRID = dr.DRID
+    LEFT JOIN dbo.DELIVERY_RECEIPT_DETAILS d ON d.DRID = dr.DRID
+    LEFT JOIN dbo.RECEIVING_MEMOS rm ON rm.DRID = dr.DRID
+    LEFT JOIN dbo.vw_PurchasingWorkspacePO v ON v.POID = dr.POID
+    ORDER BY dr.DRID DESC;
 END;
 GO
 
@@ -9617,7 +9994,7 @@ BEGIN
                 WHEN 'RETURN_SLIP' THEN N'Return Slip'
                 ELSE ds.DocumentType
             END,
-            CONCAT('#', ds.DocumentID),
+            CASE WHEN ds.DocumentType = N'REQUISITION' THEN dbo.fn_FormatRequisitionCode(ds.DocumentID) ELSE CONCAT('#', ds.DocumentID) END,
             ds.Stage,
             ds.SignerName,
             ds.SignerRole,
@@ -11320,7 +11697,7 @@ BEGIN
         INSERT INTO @Reqs
         SELECT
             r.RequisitionID,
-            'RF-' + RIGHT('0000' + CAST(r.RequisitionID AS VARCHAR(10)), 4),
+            dbo.fn_FormatRequisitionCode(r.RequisitionID),
             r.RequestDate,
             r.RequiredDate,
             LTRIM(RTRIM(CONCAT(req.FirstName, ' ', req.LastName))),
@@ -11330,10 +11707,10 @@ BEGIN
             COUNT(rd.RequisitionDetailID),
             ISNULL(SUM(rd.QuantityRequested), 0),
             ISNULL(SUM(ISNULL(rd.QuantityApproved, 0)), 0),
-            ISNULL(SUM(CASE WHEN rd.Status = 'Fulfilled' THEN ISNULL(rd.QuantityApproved, rd.QuantityRequested) ELSE 0 END), 0),
+            ISNULL(SUM(ISNULL(doneAr.DoneQty, 0)), 0),
             CASE
                 WHEN ISNULL(SUM(rd.QuantityRequested), 0) > 0
-                    THEN CAST(ISNULL(SUM(CASE WHEN rd.Status = 'Fulfilled' THEN ISNULL(rd.QuantityApproved, rd.QuantityRequested) ELSE 0 END), 0) * 100.0
+                    THEN CAST(ISNULL(SUM(ISNULL(doneAr.DoneQty, 0)), 0) * 100.0
                         / SUM(rd.QuantityRequested) AS DECIMAL(6,2))
                 ELSE 0
             END,
@@ -11345,6 +11722,15 @@ BEGIN
         LEFT JOIN dbo.USERS ap ON ap.UserID = r.DepartmentHeadUserID
         LEFT JOIN dbo.REQUISITION_DETAILS rd ON rd.RequisitionID = r.RequisitionID
         LEFT JOIN dbo.ITEMS i ON i.ItemID = rd.ItemID
+        OUTER APPLY
+        (
+            SELECT SUM(di2.Quantity) AS DoneQty
+            FROM dbo.DELIVERY_ITEMS di2
+            INNER JOIN dbo.DELIVERIES d2 ON d2.DeliveryID = di2.DeliveryID
+            WHERE d2.RequisitionID = rd.RequisitionID
+              AND d2.Status = N'Completed'
+              AND di2.ItemID = rd.ItemID
+        ) doneAr
         WHERE (@ScopedRequestorID IS NULL OR r.RequestorUserID = @ScopedRequestorID)
           AND (NULLIF(@DepartmentRole, N'') IS NULL OR reqRole.RoleName = @DepartmentRole)
           AND (@DateFrom IS NULL OR r.RequestDate >= CAST(@DateFrom AS DATETIME2(0)))
@@ -11614,6 +12000,8 @@ BEGIN
         CLOSE requisition_items;
         DEALLOCATE requisition_items;
 
+        DECLARE @RFCodeApprove NVARCHAR(20) = dbo.fn_FormatRequisitionCode(@RequisitionID);
+
         INSERT INTO dbo.USER_AUDIT_LOGS
         (
             ActorUserID,
@@ -11626,7 +12014,7 @@ BEGIN
             @ApproverUserID,
             @RequestorUserID,
             'REQUISITION_APPROVED',
-            'Approved requisition #' + CAST(@RequisitionID AS VARCHAR(20))
+            CONCAT('Approved ', @RFCodeApprove)
         );
 
         INSERT INTO dbo.NOTIFICATIONS
@@ -11643,7 +12031,7 @@ BEGIN
             @RequestorUserID,
             'REQUISITION_APPROVED',
             'Requisition Approved',
-            'Your requisition #' + CAST(@RequisitionID AS VARCHAR(20)) + ' has been approved.',
+            CONCAT(@RFCodeApprove, ' has been approved.'),
             'REQUISITION',
             @RequisitionID
         );
@@ -11786,7 +12174,7 @@ BEGIN
                 (ItemID, UserID, TransactionType, QuantityChange, PreviousQuantity, NewQuantity, ReferenceType, ReferenceID, Remarks)
             VALUES
                 (@ItemID, @ActorUserID, 'Release', 0, @OnHand, @OnHand, 'Reservation', @ReservationID,
-                 'This reservation was released due to cancellation.');
+                 CONCAT(dbo.fn_FormatRequisitionCode(@RequisitionID), ': This reservation was released due to cancellation.'));
             FETCH NEXT FROM cancel_cursor INTO @ReservationID, @DetailID, @Qty, @ItemID;
         END;
 
@@ -11835,16 +12223,17 @@ BEGIN
           AND RelatedEntityID = @RequisitionID
           AND IsRead = 0;
 
+        DECLARE @RFCodeCancel NVARCHAR(20) = dbo.fn_FormatRequisitionCode(@RequisitionID);
+
         INSERT INTO dbo.USER_AUDIT_LOGS (ActorUserID, TargetUserID, ActionType, Description)
         VALUES (@ActorUserID, @RequestorUserID, 'REQUISITION_CANCELLED',
-                CONCAT('Requisition ID: ', @RequisitionID, '. ', COALESCE(@Reason, 'No additional reason provided.')));
+                CONCAT('Cancelled ', @RFCodeCancel, '. ', COALESCE(@Reason, 'No additional reason provided.')));
 
         IF @ActorUserID <> @RequestorUserID
         BEGIN
             INSERT INTO dbo.NOTIFICATIONS (RecipientUserID, NotificationType, Title, Message, RelatedEntityType, RelatedEntityID, IsRead, CreatedAt)
             VALUES (@RequestorUserID, 'REQUISITION_CANCELLED', 'Requisition cancelled',
-                    CONCAT('Your requisition #', @RequisitionID,
-                           ' was cancelled by ', @ActorRole, '. ',
+                    CONCAT(@RFCodeCancel, ' was cancelled by ', @ActorRole, '. ',
                            COALESCE(@Reason, '')),
                     'REQUISITION', @RequisitionID, 0, SYSDATETIME());
         END;
@@ -11852,7 +12241,7 @@ BEGIN
         /* Notify approvers and inventory staff (who have requisitions.view), excluding Purchasing Staff */
         INSERT INTO dbo.NOTIFICATIONS (RecipientUserID, NotificationType, Title, Message, RelatedEntityType, RelatedEntityID, IsRead, CreatedAt)
         SELECT DISTINCT u.UserID, 'REQUISITION_CANCELLED', 'Requisition cancelled',
-               CONCAT('Requisition #', @RequisitionID, ' was cancelled. ',
+               CONCAT(@RFCodeCancel, ' was cancelled. ',
                       COALESCE(@Reason, '')),
                'REQUISITION', @RequisitionID, 0, SYSDATETIME()
         FROM dbo.USERS u
@@ -12090,6 +12479,8 @@ BEGIN
         SET Status = 'Rejected'
         WHERE RequisitionID = @RequisitionID;
 
+        DECLARE @RFCodeReject NVARCHAR(20) = dbo.fn_FormatRequisitionCode(@RequisitionID);
+
         INSERT INTO dbo.USER_AUDIT_LOGS
         (
             ActorUserID,
@@ -12102,7 +12493,7 @@ BEGIN
             @RejectorUserID,
             @RequestorUserID,
             'REQUISITION_REJECTED',
-            'Rejected requisition #' + CAST(@RequisitionID AS VARCHAR(20))
+            CONCAT('Rejected ', @RFCodeReject)
         );
 
         INSERT INTO dbo.NOTIFICATIONS
@@ -12119,8 +12510,7 @@ BEGIN
             @RequestorUserID,
             'REQUISITION_REJECTED',
             'Requisition Rejected',
-            'Your requisition #' + CAST(@RequisitionID AS VARCHAR(20))
-                + ' was rejected. Reason: ' + @Reason,
+            CONCAT(@RFCodeReject, ' was rejected. Reason: ', @Reason),
             'REQUISITION',
             @RequisitionID
         );
@@ -13812,8 +14202,18 @@ BEGIN
 
     INSERT INTO dbo.NOTIFICATIONS (RecipientUserID, NotificationType, Title, Message, RelatedEntityType, RelatedEntityID, IsRead, CreatedAt)
     SELECT DISTINCT u.UserID, N'REQUISITION_ALLOCATED', N'Requisition ready for delivery',
-           CONCAT(N'All items of requisition #', r.RequisitionID,
-                  N' are allocated. Generate the acknowledgement receipt in the Delivery module.'),
+           CONCAT(
+               dbo.fn_FormatRequisitionCode(r.RequisitionID),
+               CASE
+                   WHEN EXISTS (
+                       SELECT 1 FROM dbo.REQUISITION_DETAILS x
+                       WHERE x.RequisitionID = r.RequisitionID
+                         AND x.Status IN (N'Pending', N'Partially Fulfilled')
+                   )
+                       THEN N' has ready allocated items for split delivery. Generate the acknowledgement receipt in the Delivery module.'
+                   ELSE N' items are allocated. Generate the acknowledgement receipt in the Delivery module.'
+               END
+           ),
            N'REQUISITION', r.RequisitionID, 0, SYSDATETIME()
     FROM inserted i
     INNER JOIN deleted d ON d.RequisitionDetailID = i.RequisitionDetailID
@@ -13830,19 +14230,12 @@ BEGIN
               AND ro.IsActive = 1
               AND p.PermissionCode = N'delivery.manage'
        )
-    WHERE i.Status = N'Approved'
-      AND d.Status <> N'Approved'
+    WHERE i.Status IN (N'Approved', N'Partially Fulfilled')
       AND r.Status = N'Approved'
-      AND NOT EXISTS (
-            SELECT 1 FROM dbo.REQUISITION_DETAILS x
-            WHERE x.RequisitionID = r.RequisitionID
-              AND x.Status IN (N'Pending', N'Partially Fulfilled')
-      )
-      AND NOT EXISTS (
-            SELECT 1 FROM dbo.DELIVERIES y
-            WHERE y.RequisitionID = r.RequisitionID
-              AND y.Status IN (N'Generated', N'Issued')
-      )
+      AND (
+          ISNULL((SELECT SUM(ir.QuantityReserved) FROM dbo.INVENTORY_RESERVATIONS ir WHERE ir.RequisitionDetailID = i.RequisitionDetailID AND ir.Status = N'Active'), 0)
+          - ISNULL((SELECT SUM(di.Quantity) FROM dbo.DELIVERY_ITEMS di INNER JOIN dbo.DELIVERIES dy ON dy.DeliveryID = di.DeliveryID WHERE dy.RequisitionID = r.RequisitionID AND dy.Status IN (N'Generated', N'Issued') AND di.ItemID = i.ItemID), 0)
+      ) > 0
       AND NOT EXISTS (
             SELECT 1 FROM dbo.NOTIFICATIONS n
             WHERE n.RecipientUserID = u.UserID

@@ -513,11 +513,11 @@ namespace JustMakeOverSalonApp.Purchasing.Services
 
             html.Append("<td width=\"50%\" style=\"padding:14px 16px;vertical-align:top;\">");
             html.Append("<div style=\"font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.6px;color:#526477;margin-bottom:6px;\">Order Information</div>");
-            AppendMetaRow(html, "PO Number", poCode);
-            AppendMetaRow(html, "Reference PR", prCode);
-            AppendMetaRow(html, "Order Date", orderDate);
-            AppendMetaRow(html, "Expected Delivery", expectedDate);
-            AppendMetaRow(html, "Payment Terms", paymentTerms);
+            EmailSettingsRepository.AppendEmailMetaRow(html, "PO Number", poCode);
+            EmailSettingsRepository.AppendEmailMetaRow(html, "Reference PR", prCode);
+            EmailSettingsRepository.AppendEmailMetaRow(html, "Order Date", orderDate);
+            EmailSettingsRepository.AppendEmailMetaRow(html, "Expected Delivery", expectedDate);
+            EmailSettingsRepository.AppendEmailMetaRow(html, "Payment Terms", paymentTerms);
             html.Append("</td></tr></table></td></tr>");
 
             // Itemized table
@@ -637,10 +637,10 @@ namespace JustMakeOverSalonApp.Purchasing.Services
             html.Append("<p style=\"margin:0 0 12px;font-size:14px;\">Dear <strong>").Append(H(supplierName)).Append("</strong>,</p>");
             html.Append("<p style=\"margin:0 0 16px;font-size:14px;line-height:1.6;color:#394b61;\">").Append(H(bodyNote)).Append("</p>");
             html.Append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border:1px solid #e2e8f0;border-radius:8px;background-color:#f8fafc;padding:12px 16px;\"><tr><td style=\"padding:12px 16px;\">");
-            AppendMetaRow(html, "Purchase Order", poCode);
-            AppendMetaRow(html, "Item", itemName);
-            AppendMetaRow(html, "Outstanding Quantity", outstanding.ToString("N0", CultureInfo.InvariantCulture));
-            AppendMetaRow(html, "Expected Delivery", expectedDate);
+            EmailSettingsRepository.AppendEmailMetaRow(html, "Purchase Order", poCode);
+            EmailSettingsRepository.AppendEmailMetaRow(html, "Item", itemName);
+            EmailSettingsRepository.AppendEmailMetaRow(html, "Outstanding Quantity", outstanding.ToString("N0", CultureInfo.InvariantCulture));
+            EmailSettingsRepository.AppendEmailMetaRow(html, "Expected Delivery", expectedDate);
             html.Append("</td></tr></table>");
             html.Append("<p style=\"margin:16px 0 0;font-size:13px;color:#526477;\">Kindly reply with the updated delivery schedule at your earliest convenience. Thank you.</p>");
             html.Append("</td></tr>");
@@ -689,54 +689,19 @@ namespace JustMakeOverSalonApp.Purchasing.Services
             message.Subject = subject;
 
             var builder = new BodyBuilder();
-
-            string htmlMessage = H(draftBody)
-                .Replace("\r\n", "\n")
-                .Replace("\r", "\n")
-                .Replace("\n", "<br>");
-
-            var html = new StringBuilder(2048);
-            html.Append("<!DOCTYPE html><html><head><meta charset=\"UTF-8\"></head>");
-            html.Append("<body style=\"margin:0;padding:24px;background-color:#f4f6f9;font-family:'Segoe UI',Arial,Helvetica,sans-serif;color:#182538;\">");
-            html.Append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:620px;margin:0 auto;background-color:#ffffff;border:1px solid #dce3ec;border-radius:10px;overflow:hidden;\">");
-            html.Append("<tr><td style=\"background-color:#0f1d2e;padding:20px 26px;color:#ffffff;\">");
-            html.Append("<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\"><tr>");
-            EmailSettingsRepository.AppendBrandLogoCell(html, config.LogoUrl, salonName, 48);
-            html.Append("<td style=\"vertical-align:middle;\">");
-            html.Append("<div style=\"font-size:19px;font-weight:700;\">").Append(H(salonName)).Append("</div>");
-            if (!string.IsNullOrWhiteSpace(salonTagline))
-                html.Append("<div style=\"font-size:12px;color:#c7d4e2;margin-top:2px;\">").Append(H(salonTagline)).Append("</div>");
-            html.Append("</td></tr></table></td></tr>");
-            html.Append("<tr><td style=\"padding:24px 26px;\">");
-            html.Append("<div style=\"font-size:14px;line-height:1.65;color:#182638;margin-bottom:18px;\">").Append(htmlMessage).Append("</div>");
-            html.Append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border:1px solid #dce3ec;border-radius:8px;background-color:#f8fafc;\"><tr><td style=\"padding:12px 16px;\">");
-            AppendMetaRow(html, "Purchase Order", poCode);
-            AppendMetaRow(html, "Delivery Reference", refCode);
-            AppendMetaRow(html, "Item", itemName);
-            if (replacementQty > 0)
-            {
-                AppendMetaRow(html, "Replacement Quantity Needed", replacementQty.ToString("N0", CultureInfo.InvariantCulture));
-            }
-            html.Append("</td></tr></table>");
-            html.Append("</td></tr>");
-            html.Append("<tr><td style=\"background-color:#f8fafc;border-top:1px solid #dce3ec;padding:12px 26px;font-size:11px;color:#64748b;text-align:center;\">");
-            html.Append(H(salonName)).Append(" &middot; Replacement Request");
-            html.Append("</td></tr></table></body></html>");
-
-            builder.HtmlBody = html.ToString();
+            builder.HtmlBody = EmailSettingsRepository.BuildReplacementEmailHtml(
+                salonName,
+                salonTagline,
+                config.LogoUrl,
+                poCode,
+                refCode,
+                itemName,
+                replacementQty,
+                draftBody);
             builder.TextBody = draftBody;
             message.Body = builder.ToMessageBody();
 
             return message;
-        }
-
-        private static void AppendMetaRow(StringBuilder html, string label, string value)
-        {
-            html.Append("<div style=\"font-size:12px;margin-top:4px;color:#394b61;\"><span style=\"color:#64748b;\">")
-                .Append(H(label))
-                .Append(":</span> <strong>")
-                .Append(H(value))
-                .Append("</strong></div>");
         }
 
         private static bool TryParseEmail(string raw, out MailboxAddress parsed)

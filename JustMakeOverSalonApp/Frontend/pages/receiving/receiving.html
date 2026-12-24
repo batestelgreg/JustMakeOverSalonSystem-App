@@ -1,11 +1,10 @@
-<!-- Kani nga receiving page kay para sa checked supplier deliveries ug receiving history
-     (flowchart Figure 8.B). Diri ra moagi ang TANANG receiving - walay duplicate
-     nga receive modal sa Inventory. -->
+<!-- Kani nga receiving page kay para sa supplier delivery checks, checked deliveries, ug receiving history.
+     Tanang supplier delivery inspections ug stock intake kay unified na sulod sa Receiving. -->
 <div class="receiving-page">
     <div class="page-header">
         <div>
             <h2 class="page-header__title">Receiving</h2>
-            <p class="page-header__subtitle">Record incoming items and replenishment deliveries.</p>
+            <p class="page-header__subtitle">Record supplier delivery checks, return slips, and inventory stock receipts.</p>
         </div>
         <div class="u-flex--gap">
             <button type="button" class="btn btn--ghost" id="btnRefreshReceiving">Refresh</button>
@@ -13,13 +12,87 @@
         </div>
     </div>
 
-    <!-- Kani nga card kay ang UNA RA nga queue sa Receiving: accepted supplier
-         deliveries gikan sa Purchasing nga ready na i-receive sa stock.
-         Wala nay lain nga "Pending to Receive" table kay ang stock gikan sa
-         supplier kinahanglan moagi sa PO -> Delivery Check (Purchasing flowchart). -->
+    <p id="receivingDrMessage" class="receiving-status-banner u-mb-4" role="status" aria-live="polite"></p>
+
+    <!-- Kani nga card kay gikan sa Purchasing: Supplier Delivery Check (DR recording, return slip, ug replacement requests). -->
+    <div class="card u-mb-6" id="supplierDeliveryCheckCard">
+        <h3 class="u-mb-2" style="font-size: 17px;">Supplier Delivery Check</h3>
+        <p class="u-text-muted u-mb-4">
+            Inspect incoming supplier deliveries against dispatched Purchase Orders. Accepted items are recorded directly to inventory stock,
+            while damaged/rejected items generate a Return Slip and allow supplier replacement follow-ups using the same PO.
+        </p>
+
+        <p id="drCheckOutstanding" class="receiving-hint u-mb-4" role="status" aria-live="polite"></p>
+
+        <form id="drCheckForm" class="receiving-dr-form u-mb-6">
+            <div class="form-field">
+                <label class="form-field__label" for="drCheckPO">Purchase Order</label>
+                <select id="drCheckPO" class="form-field__input" required></select>
+            </div>
+
+            <div class="form-field">
+                <label class="form-field__label" for="drDeliveryReference">Delivery Reference</label>
+                <input id="drDeliveryReference" type="text" class="form-field__input" value="Generated when saved"
+                       readonly tabindex="-1" autocomplete="off" aria-label="Automatically generated delivery reference">
+            </div>
+
+            <div class="form-field">
+                <label class="form-field__label" for="drDeliveredQty">Delivered Quantity</label>
+                <input id="drDeliveredQty" name="delivered" type="number" class="form-field__input" min="1" step="1" required>
+            </div>
+
+            <div class="form-field">
+                <label class="form-field__label" for="drAcceptedQty">Accepted Quantity</label>
+                <input id="drAcceptedQty" name="accepted" type="number" class="form-field__input" min="0" step="1" required>
+            </div>
+
+            <div class="form-field">
+                <label class="form-field__label" for="drRejectedQty">Rejected Quantity</label>
+                <input id="drRejectedQty" name="rejected" type="number" class="form-field__input" min="0" step="1" value="0" required>
+            </div>
+
+            <div class="form-field receiving-dr-form__wide">
+                <label class="form-field__label" for="drCheckNotes">Discrepancy or Inspection Notes</label>
+                <textarea id="drCheckNotes" name="notes" class="form-field__input" maxlength="1000" rows="2"
+                          placeholder="Required if any delivered units are rejected or damaged&hellip;"></textarea>
+            </div>
+
+            <div class="receiving-dr-form__actions">
+                <button type="submit" class="btn btn--primary" id="btnRecordDR" data-requires="receiving.manage">
+                    Record Delivery Check
+                </button>
+            </div>
+        </form>
+
+        <h4 class="u-mb-3" style="font-size: 15px;">Supplier Delivery Check History &amp; Returns</h4>
+        <div class="data-table">
+            <table id="drHistoryTable">
+                <thead>
+                    <tr>
+                        <th>DR</th>
+                        <th>Delivery Ref</th>
+                        <th>PO</th>
+                        <th>Item</th>
+                        <th>Delivered</th>
+                        <th>Accepted</th>
+                        <th>Rejected</th>
+                        <th>Inspection / Notes</th>
+                        <th>Receiving Handoff</th>
+                        <th>Replacement / Balance</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="drHistoryTableBody">
+                    <tr><td colspan="11" class="data-table__empty">Loading supplier delivery checks&hellip;</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Kani nga card kay para sa mga checked supplier deliveries nga wala pa ma-receive sa stock. -->
     <div class="card u-mb-6" id="checkedDRCard">
-        <h3 class="u-mb-4" style="font-size: 17px;">Checked Supplier Deliveries (Pending to Receive)</h3>
-        <p class="u-text-muted u-mb-4">These deliveries were checked in Purchasing. Receiving them adds the accepted quantity to stock.</p>
+        <h3 class="u-mb-4" style="font-size: 17px;">Checked Supplier Deliveries (Pending Stock Entry)</h3>
+        <p class="u-text-muted u-mb-4">Any checked supplier deliveries awaiting manual stock confirmation appear below.</p>
         <div class="data-table">
             <table id="checkedDRTable">
                 <thead>

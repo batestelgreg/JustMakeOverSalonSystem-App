@@ -40,6 +40,47 @@
         </div>
     </div>
 
+    <!-- Kani nga card kay para sa direct requisition visibility sulod sa Inventory. -->
+    <div class="card u-mt-6" id="inventoryRequisitionsCard">
+        <div class="inventory-req-header">
+            <div>
+                <h3 style="font-size: 17px; margin: 0 0 4px;">Requested Requisitions</h3>
+                <p class="u-text-muted" style="margin: 0; font-size: 13px;">
+                    Review requested items, reserved quantities, delivered quantities, and Purchasing ETAs for shortages.
+                </p>
+            </div>
+            <span class="badge badge--neutral" id="reqVisibilitySummary">Loading&hellip;</span>
+        </div>
+        <div class="inventory-toolbar inventory-toolbar--split u-mt-4">
+            <input type="search" id="reqSearch" class="form-field__input inventory-toolbar__search"
+                   placeholder="Search RF code, requestor, or item&hellip;" autocomplete="off">
+            <select id="reqStatusFilter" class="form-field__input inventory-toolbar__filter" aria-label="Filter requisitions by status">
+                <option value="all">All statuses</option>
+                <option value="active">Approved &amp; In Progress</option>
+                <option value="Pending">Pending Approval</option>
+                <option value="Fulfilled">Fulfilled</option>
+                <option value="closed">Rejected / Cancelled</option>
+            </select>
+        </div>
+        <div class="data-table">
+            <table id="inventoryRequisitionsTable">
+                <thead>
+                    <tr>
+                        <th>Requisition</th>
+                        <th>Requestor &amp; Dates</th>
+                        <th>Requested Items &amp; Breakdown</th>
+                        <th>Fulfillment Progress</th>
+                        <th>Expected Restock</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody id="inventoryRequisitionsTableBody">
+                    <tr><td colspan="6" class="data-table__empty">Loading requisitions&hellip;</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
     <!-- Kani nga card kay para sa active reservations gikan sa issuance. -->
     <div class="card u-mt-6">
         <h3 class="u-mb-4" style="font-size: 17px;">Reservations</h3>

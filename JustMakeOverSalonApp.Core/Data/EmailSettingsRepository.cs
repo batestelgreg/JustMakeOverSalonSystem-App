@@ -446,6 +446,62 @@ namespace JustMakeOverSalonApp.Core.Data
             };
         }
 
+        public static string BuildReplacementEmailHtml(
+            string salonName,
+            string salonTagline,
+            string logoUrl,
+            string poCode,
+            string deliveryReference,
+            string itemName,
+            int replacementQty,
+            string draftBody)
+        {
+            string safeBody = WebUtility.HtmlEncode(draftBody ?? string.Empty)
+                .Replace("\r\n", "\n")
+                .Replace("\r", "\n")
+                .Replace("\n", "<br>");
+
+            var html = new StringBuilder(2048);
+            html.Append("<!DOCTYPE html><html><head><meta charset=\"UTF-8\"></head>");
+            html.Append("<body style=\"margin:0;padding:24px;background-color:#f4f6f9;font-family:'Segoe UI',Arial,Helvetica,sans-serif;color:#182538;\">");
+            html.Append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:620px;margin:0 auto;background-color:#ffffff;border:1px solid #dce3ec;border-radius:10px;overflow:hidden;\">");
+            html.Append("<tr><td style=\"background-color:#0f1d2e;padding:20px 26px;color:#ffffff;\">");
+            html.Append("<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\"><tr>");
+            AppendBrandLogoCell(html, logoUrl, salonName, 48);
+            html.Append("<td style=\"vertical-align:middle;\">");
+            html.Append("<div style=\"font-size:19px;font-weight:700;\">").Append(WebUtility.HtmlEncode(salonName ?? string.Empty)).Append("</div>");
+            if (!string.IsNullOrWhiteSpace(salonTagline))
+            {
+                html.Append("<div style=\"font-size:12px;color:#c7d4e2;margin-top:2px;\">").Append(WebUtility.HtmlEncode(salonTagline)).Append("</div>");
+            }
+            html.Append("</td></tr></table></td></tr>");
+            html.Append("<tr><td style=\"padding:24px 26px;\">");
+            html.Append("<div style=\"font-size:14px;line-height:1.65;color:#182638;margin-bottom:18px;\">").Append(safeBody).Append("</div>");
+            html.Append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border:1px solid #dce3ec;border-radius:8px;background-color:#f8fafc;\"><tr><td style=\"padding:12px 16px;\">");
+            AppendEmailMetaRow(html, "Purchase Order", poCode);
+            AppendEmailMetaRow(html, "Delivery Reference", deliveryReference);
+            AppendEmailMetaRow(html, "Item", itemName);
+            if (replacementQty > 0)
+            {
+                AppendEmailMetaRow(html, "Replacement Quantity Needed", replacementQty.ToString("N0", CultureInfo.InvariantCulture));
+            }
+            html.Append("</td></tr></table>");
+            html.Append("</td></tr>");
+            html.Append("<tr><td style=\"background-color:#f8fafc;border-top:1px solid #dce3ec;padding:12px 26px;font-size:11px;color:#64748b;text-align:center;\">");
+            html.Append(WebUtility.HtmlEncode(salonName ?? string.Empty)).Append(" &middot; Replacement Request");
+            html.Append("</td></tr></table></body></html>");
+            return html.ToString();
+        }
+
+        public static void AppendEmailMetaRow(StringBuilder html, string label, string value)
+        {
+            html.Append("<div style=\"font-size:12px;margin-top:4px;color:#394b61;\"><span style=\"color:#64748b;\">")
+                .Append(WebUtility.HtmlEncode(label))
+                .Append(":</span> <strong>")
+                .Append(WebUtility.HtmlEncode(value ?? string.Empty))
+                .Append("</strong></div>");
+        }
+
         private sealed class DbRuntimeRow
         {
             public string SenderEmail { get; set; }

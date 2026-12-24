@@ -16,6 +16,11 @@ namespace JustMakeOverSalonApp.Delivery.Models
         // Kani nga summary kay computed sa proc (STRING_AGG):
         // "Hair Color Cream (Qty: 1); Salon Towels (Qty: 2)".
         public string ItemsSummary { get; set; }
+
+        // Split-delivery context para sa remaining shortage items sa Purchasing.
+        public string PendingItemsSummary { get; set; }
+        public bool IsPartialSplit { get; set; }
+        public DateTime? NextExpectedDate { get; set; }
     }
 
     // Kani nga model kay para sa usa ka Acknowledgement Receipt (AR).

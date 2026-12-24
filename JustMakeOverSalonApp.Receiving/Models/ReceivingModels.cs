@@ -73,14 +73,61 @@ namespace JustMakeOverSalonApp.Receiving.Models
         public string Notes { get; set; }
     }
 
+    // Dispatched PO eligible for supplier delivery inspection in Receiving.
+    public sealed class ReceivingDispatchedPORecord
+    {
+        public int POID { get; set; }
+        public int PRID { get; set; }
+        public int RepFID { get; set; }
+        public int? OriginRequisitionID { get; set; }
+        public string OriginRFCode { get; set; }
+        public int ItemID { get; set; }
+        public string ItemCode { get; set; }
+        public string ItemName { get; set; }
+        public int SupplierID { get; set; }
+        public string SupplierName { get; set; }
+        public string SupplierEmail { get; set; }
+        public int QuantityOrdered { get; set; }
+        public int AcceptedQuantity { get; set; }
+        public int StockedQuantity { get; set; }
+        public int OutstandingQuantity { get; set; }
+        public string Status { get; set; }
+        public DateTime? ExpectedDate { get; set; }
+    }
+
+    // Supplier delivery check / DR inspection history row.
+    public sealed class ReceivingDeliveryCheckRecord
+    {
+        public int DRID { get; set; }
+        public int POID { get; set; }
+        public string SupplierDRNumber { get; set; }
+        public DateTime DeliveryDate { get; set; }
+        public string Status { get; set; }
+        public string Notes { get; set; }
+        public int QuantityDelivered { get; set; }
+        public int QuantityAccepted { get; set; }
+        public int QuantityRejected { get; set; }
+        public int? RMID { get; set; }
+        public bool InventoryUpdated { get; set; }
+        public DateTime? ReplacementRequestedAt { get; set; }
+        public string ItemCode { get; set; }
+        public string ItemName { get; set; }
+        public string SupplierName { get; set; }
+        public string SupplierEmail { get; set; }
+        public int POOutstandingQuantity { get; set; }
+        public string POStatus { get; set; }
+    }
+
     // Kani nga model kay nagdala sa TANANG page data sa usa ka database call
-    // (pending queue + history + items + checked DR queue) aron usa ra ka
-    // connection ang gamiton.
+    // (pending queue + history + items + checked DR queue + supplier delivery checks)
+    // aron usa ra ka connection ang gamiton.
     public sealed class ReceivingOverview
     {
         public IList<ReceivingPendingRecord> Pending { get; set; }
         public IList<ReceivingHistoryRecord> History { get; set; }
         public IList<ReceivingItemRecord> Items { get; set; }
         public IList<ReceivingCheckedDRRecord> CheckedDRs { get; set; }
+        public IList<ReceivingDispatchedPORecord> DispatchedPOs { get; set; }
+        public IList<ReceivingDeliveryCheckRecord> DeliveryChecks { get; set; }
     }
 }

@@ -2,6 +2,7 @@ import { invoke } from '../../assets/js/core/bridge.js';
 import { getUser, hasPermission } from '../../assets/js/core/state.js';
 import { publish, AppEvents } from '../../assets/js/core/events.js';
 import { showToast } from '../../assets/js/components/toast.js';
+import { formatRF } from '../../assets/js/components/formatters.js';
 import { createSignaturePad } from '../../assets/js/components/signature-pad.js';
 import {
     findStageSignature,
@@ -157,23 +158,34 @@ function renderAllocatedTable(root) {
 
     const canManage = canManageDelivery();
 
-    body.innerHTML = allocatedData.map((requisition) =>
-        '<tr data-allocated-requisition-id="' +
-        requisition.RequisitionID + '">' +
-        '<td>#' + requisition.RequisitionID + '</td>' +
-        '<td>' + escapeHtml(requisition.RequestorName) + '</td>' +
-        '<td>' + formatDate(requisition.RequestDate, true) + '</td>' +
-        '<td>' + formatDate(requisition.RequiredDate, false) + '</td>' +
-        '<td>' + escapeHtml(requisition.ItemsSummary || '\u2014') + '</td>' +
-        '<td>' +
-        (canManage
-            ? '<button type="button" ' +
-            'class="btn btn--primary btn--sm btn-generate" ' +
-            'data-requisition-id="' + requisition.RequisitionID + '">' +
-            'Generate AR</button>'
-            : '\u2014') +
-        '</td></tr>'
-    ).join('');
+    body.innerHTML = allocatedData.map((requisition) => {
+        const itemsHtml =
+            '<div>' + escapeHtml(requisition.ItemsSummary || '\u2014') + '</div>' +
+            (requisition.IsPartialSplit || requisition.PendingItemsSummary
+                ? '<div style="margin-top:4px;"><span class="badge badge--warning" style="font-size:11px;">Split Delivery</span>' +
+                  (requisition.PendingItemsSummary
+                      ? ' <span class="u-text-muted" style="font-size:12px;">Awaiting Purchasing: ' +
+                        escapeHtml(requisition.PendingItemsSummary) + '</span>'
+                      : '') +
+                  '</div>'
+                : '');
+
+        return '<tr data-allocated-requisition-id="' +
+            requisition.RequisitionID + '">' +
+            '<td>' + escapeHtml(formatRF(requisition.RequisitionID)) + '</td>' +
+            '<td>' + escapeHtml(requisition.RequestorName) + '</td>' +
+            '<td>' + formatDate(requisition.RequestDate, true) + '</td>' +
+            '<td>' + formatDate(requisition.RequiredDate, false) + '</td>' +
+            '<td style="white-space:normal;min-width:240px;">' + itemsHtml + '</td>' +
+            '<td>' +
+            (canManage
+                ? '<button type="button" ' +
+                'class="btn btn--primary btn--sm btn-generate" ' +
+                'data-requisition-id="' + requisition.RequisitionID + '">' +
+                (requisition.IsPartialSplit ? 'Generate Split AR' : 'Generate AR') + '</button>'
+                : '\u2014') +
+            '</td></tr>';
+    }).join('');
 
     if (canManage) {
         body.querySelectorAll('.btn-generate').forEach((button) => {
@@ -339,7 +351,7 @@ function renderDeliveriesTable(root) {
         return '<tr data-delivery-id="' + delivery.DeliveryID +
             '" data-requisition-id="' + delivery.RequisitionID + '">' +
             '<td>' + escapeHtml(delivery.ARCode) + '</td>' +
-            '<td>#' + delivery.RequisitionID + '</td>' +
+            '<td>' + escapeHtml(formatRF(delivery.RequisitionID)) + '</td>' +
             '<td>' + escapeHtml(delivery.RequestorName) + '</td>' +
             '<td>' + escapeHtml(delivery.ItemsSummary || '\u2014') + '</td>' +
             '<td>' + formatDate(delivery.GeneratedDate, true) + '</td>' +
@@ -597,7 +609,7 @@ function openDiscrepancyModal(root, button) {
 
     root.querySelector('#discrepancyARInfo').textContent =
         'Acknowledgement receipt ' + delivery.ARCode +
-        ' (requisition #' + delivery.RequisitionID + ').';
+        ' (' + formatRF(delivery.RequisitionID) + ').';
 
     root.querySelector('#txtDiscrepancyNotes').value =
         delivery.DiscrepancyNotes || '';
@@ -685,7 +697,7 @@ function openCorrectionModal(root, button) {
 
     root.querySelector('#correctionARInfo').textContent =
         'Acknowledgement receipt ' + delivery.ARCode +
-        ' (requisition #' + delivery.RequisitionID + ').';
+        ' (' + formatRF(delivery.RequisitionID) + ').';
 
     root.querySelector('#txtCorrectionNotes').value =
         delivery.CorrectionNotes || '';
@@ -819,7 +831,7 @@ function openDiscrepancyViewModal(root, button) {
 
     root.querySelector('#discrepancyViewInfo').textContent =
         'Acknowledgement receipt ' + delivery.ARCode +
-        ' (requisition #' + delivery.RequisitionID + ') \u00b7 ' +
+        ' (' + formatRF(delivery.RequisitionID) + ') \u00b7 ' +
         delivery.Status;
 
     const lines = [delivery.DiscrepancyNotes || ''];
@@ -1020,7 +1032,7 @@ function openReissueModal(root, button) {
 
     root.querySelector('#deliveryReissueModalMessage').textContent =
         'Return the acknowledgement receipt ' + delivery.ARCode +
-        ' (requisition #' + delivery.RequisitionID + ') to Generated ' +
+        ' (' + formatRF(delivery.RequisitionID) + ') to Generated ' +
         'so the corrected items can be issued again?';
 
     root.querySelector('#btnConfirmDeliveryReissue').disabled = false;
@@ -1153,8 +1165,6 @@ async function handlePrintCorrectionReport(root, button) {
 }
 
 function buildCorrectionReport(header, items, signatures, documentSignatures = []) {
-    const pad = (value) => String(value || 0).padStart(4, '0');
-
     return {
         title: 'CORRECTION REPORT',
         code: header.ARCode,
@@ -1166,7 +1176,7 @@ function buildCorrectionReport(header, items, signatures, documentSignatures = [
         meta: [
             {
                 label: 'Requisition',
-                value: 'RF-' + pad(header.RequisitionID)
+                value: formatRF(header.RequisitionID)
             },
             {
                 label: 'Requestor',
@@ -1448,7 +1458,7 @@ function buildReceiptHeader(receipt) {
 function buildReceiptMeta(receipt) {
     const meta = receiptNode('div', 'receipt-meta');
 
-    receiptMeta(meta, 'Requisition No.', '#' + receipt.RequisitionID);
+    receiptMeta(meta, 'Requisition No.', formatRF(receipt.RequisitionID));
     receiptMeta(meta, 'Status', receipt.Status);
     receiptMeta(meta, 'Requested by', receipt.RequestorName);
     receiptMeta(meta, 'Department head', receipt.DepartmentHeadName);
